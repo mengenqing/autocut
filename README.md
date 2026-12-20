@@ -14,6 +14,15 @@
   <img src="docs/screenshot.png" alt="AutoCut 界面：左侧选视频和图片素材，右侧按页签调参数" width="900">
 </p>
 
+## 效果
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/result-video.jpg" width="360"><br><sub>成片与封面：字幕关键词黄色高亮，封面标题黄字黑边</sub></td>
+    <td align="center"><img src="docs/result-panel.png" width="640"><br><sub>参数页签与运行日志：每处剪点、配图落点、识别模型都有记录</sub></td>
+  </tr>
+</table>
+
 ## 环境要求
 
 - **Windows 10 / 11**（启动脚本、系统字体路径按 Windows 写；macOS/Linux 需自己改）
