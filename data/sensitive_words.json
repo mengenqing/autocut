@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "ignore_case": true,
+  "说明": "直接在 words 中增删词；regexes 可填写 Python 正则。修改后重新运行任务即可，不需要重启服务。",
+  "categories": {
+    "absolute_claim": "绝对化或夸大宣传风险",
+    "false_promise": "承诺效果或保证收益风险",
+    "custom": "你自己补充的风险词",
+    "vulgar_or_other": "低俗、辱骂或其他风险词，按需自行添加"
+  },
+  "words": [
+    {"word": "国家级", "reason": "绝对化用语风险", "category": "absolute_claim"},
+    {"word": "最高级", "reason": "绝对化用语风险", "category": "absolute_claim"},
+    {"word": "最佳", "reason": "绝对化用语风险", "category": "absolute_claim"},
+    {"word": "最好", "reason": "绝对化用语风险", "category": "absolute_claim"},
+    {"word": "最大", "reason": "绝对化用语风险", "category": "absolute_claim"},
+    {"word": "最低", "reason": "绝对化用语风险", "category": "absolute_claim"},
+    {"word": "最优惠", "reason": "绝对化用语风险", "category": "absolute_claim"},
+    {"word": "全网第一", "reason": "排名宣称风险", "category": "absolute_claim"},
+    {"word": "行业第一", "reason": "排名宣称风险", "category": "absolute_claim"},
+    {"word": "全国第一", "reason": "排名宣称风险", "category": "absolute_claim"},
+    {"word": "第一品牌", "reason": "排名宣称风险", "category": "absolute_claim"},
+    {"word": "顶级", "reason": "绝对化用语风险", "category": "absolute_claim"},
+    {"word": "极品", "reason": "绝对化用语风险", "category": "absolute_claim"},
+    {"word": "万能", "reason": "夸大功能风险", "category": "absolute_claim"},
+    {"word": "绝无仅有", "reason": "绝对化用语风险", "category": "absolute_claim"},
+    {"word": "史无前例", "reason": "绝对化用语风险", "category": "absolute_claim"},
+    {"word": "100%", "reason": "绝对化承诺风险", "category": "absolute_claim"},
+    {"word": "百分之百", "reason": "绝对化承诺风险", "category": "absolute_claim"},
+    {"word": "永久", "reason": "无法验证的长期承诺", "category": "false_promise"},
+    {"word": "终身", "reason": "无法验证的长期承诺", "category": "false_promise"},
+    {"word": "包治", "reason": "效果承诺风险", "category": "false_promise"},
+    {"word": "无效退款", "reason": "保证效果风险", "category": "false_promise"},
+    {"word": "稳赚不赔", "reason": "收益承诺风险", "category": "false_promise"},
+    {"word": "保本", "reason": "收益承诺风险", "category": "false_promise"}
+  ],
+  "regexes": []
+}

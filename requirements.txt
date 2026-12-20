@@ -1,0 +1,13 @@
+fastapi>=0.115
+uvicorn>=0.30
+python-multipart>=0.0.9
+faster-whisper>=1.0
+av<16
+jieba>=0.42
+pillow>=10.0
+numpy>=1.26
+opencc-python-reimplemented>=0.1.7
+python-dotenv>=1.0
+# 配图定位：拼音模糊匹配（pypinyin）+ 图片文字识别（rapidocr，会连带装 opencv、onnxruntime）
+pypinyin>=0.50
+rapidocr_onnxruntime>=1.3

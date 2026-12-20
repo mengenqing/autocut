@@ -1,0 +1,16 @@
+# 统一换行，避免 Windows / macOS 协作时整文件 diff
+* text=auto eol=lf
+
+# Windows 批处理必须是 CRLF，否则某些环境执行异常
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 二进制资源
+*.ttf binary
+*.otf binary
+*.mp3 binary
+*.wav binary
+*.mp4 binary
+*.png binary
+*.jpg binary
+*.jpeg binary

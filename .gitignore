@@ -1,0 +1,29 @@
+# 密钥与本机配置（绝不要提交）
+.env
+config.local.json
+# 界面里「保存为默认」写出的个人参数文件，属于本机设置
+config.defaults.json
+
+# 运行环境与缓存
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.workbuddy/
+*.log
+Thumbs.db
+.DS_Store
+
+# 模型、临时文件与成片（体积大，不入库）
+models/
+work/
+uploads/
+output/
+
+# 背景音乐：示例曲目不随仓库分发，请自备有权使用的音乐
+music/*.mp3
+music/*.wav
+music/*.m4a
+music/downloads/
+
+# assets/ 内的字体为 SIL OFL 1.1 开源字体，随仓库正常分发

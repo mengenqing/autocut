@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AutoCut · 一键口播剪辑工作台</title>
+<link rel="stylesheet" href="style.css?v=20261220-zoom2">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo">✂</span><div><h1>AutoCut 一键口播剪辑</h1><p class="sub">选视频 + 选素材 → 点一下 → 成片 / 字幕 / 封面</p></div></div>
+  <div class="badge" id="encoderBadge">编码器检测中…</div>
+</header>
+
+<main class="layout">
+  <!-- 左：素材 -->
+  <section class="col">
+    <div class="card">
+      <div class="card-title">1 · 口播视频</div>
+      <div class="drop" id="dropVideo">
+        <div class="drop-icon">🎬</div>
+        <div class="drop-text">把视频拖到这里，或 <a href="#" id="pickVideo">从电脑选择</a></div>
+        <div class="file-pill hidden" id="videoPill"></div>
+      </div>
+      <div class="probe hidden" id="videoProbe"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">2 · 图片素材 <span class="hint">按文件名顺序插入，建议命名 01_xxx、02_xxx</span></div>
+      <div class="drop small" id="dropImages">
+        <div class="drop-text">把图片拖到这里（可多选），或 <a href="#" id="pickImages">从电脑选择</a></div>
+      </div>
+      <div class="thumbs" id="thumbs"></div>
+      <div class="row-between">
+        <span class="muted" id="imgCount">0 张</span>
+        <a href="#" id="clearImages" class="link-danger">清空</a>
+      </div>
+    </div>
+
+    <div class="card run-card">
+      <div class="card-title">3 · 开始</div>
+      <button class="primary" id="startBtn">⚡ 一键智能剪辑</button>
+      <button class="ghost hidden" id="cancelBtn">取消任务</button>
+      <div class="progress-wrap hidden" id="progressWrap">
+        <div class="progress-label"><span id="stage">准备中</span><span id="pct">0%</span></div>
+        <div class="progress"><div class="bar" id="bar"></div></div>
+      </div>
+      <pre class="log hidden" id="log"></pre>
+      <div class="error hidden" id="errorBox"></div>
+    </div>
+
+    <div class="card hidden" id="resultCard">
+      <div class="card-title">成品</div>
+      <div class="stats" id="stats"></div>
+      <div class="result-grid">
+        <div><div class="muted small">成片</div><video id="outVideo" controls></video></div>
+        <div><div class="muted small">封面</div><img id="outCover" alt="封面"></div>
+      </div>
+      <div class="row-between">
+        <a href="#" id="openFolder" class="link">打开输出文件夹</a>
+        <span class="muted small" id="outFiles"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 右：设置 -->
+  <section class="col">
+    <div class="card settings-shell">
+      <div class="settings-tabs" role="tablist" aria-label="参数设置页签">
+        <button type="button" class="tab-btn active" data-tab="subtitle" role="tab">字幕</button>
+        <button type="button" class="tab-btn" data-tab="media" role="tab">画面声音</button>
+        <button type="button" class="tab-btn" data-tab="music" role="tab">配乐</button>
+        <button type="button" class="tab-btn" data-tab="cover" role="tab">封面</button>
+        <button type="button" class="tab-btn" data-tab="publish" role="tab">发布</button>
+        <button type="button" class="tab-btn" data-tab="llm" role="tab">大模型</button>
+      </div>
+      <div class="settings-actions">
+        <span class="muted small" id="settingsStatus">默认参数：config.defaults.json</span>
+        <div class="settings-actions-btns">
+          <button type="button" class="ghost small" id="resetSettings">恢复默认</button>
+          <button type="button" class="save-params" id="saveParamsBtn">💾 保存参数</button>
+        </div>
+      </div>
+      <div class="card settings-panel active" id="panel-subtitle">
+      <div class="card-title">字幕 <span class="hint">默认值适合大多数口播</span></div>
+      <input type="hidden" id="subtitle_style" value="classic">
+      <div class="preset-row">
+        <button type="button" class="preset-btn" id="presetNetfeel">🎬 网感风格</button>
+        <button type="button" class="preset-btn" id="presetClassic">经典底部小字</button>
+      </div>
+      <div class="muted small" id="presetNote">网感风格：手写粗体大字 + 白字黑边 + 关键词黄色 + 下方英文小字，参考开拍「网感剪辑」模板。</div>
+      <div class="grid3">
+        <label>字幕字体<select id="subtitle_font"></select></label>
+        <label>中文字号<input type="number" id="font_size" step="2" min="30" max="140"></label>
+        <label>黑边粗细<input type="number" id="subtitle_outline" step="0.5" min="0" max="12"></label>
+        <label>字间距<input type="number" id="subtitle_spacing" step="1" min="0" max="30"></label>
+        <label>英文字号<input type="number" id="bilingual_font_size" step="2" min="20" max="80"></label>
+        <label>英文字体
+          <select id="bilingual_font">
+            <option value="">跟随中文</option>
+            <option value="Georgia">Georgia（衬线，接近参考片）</option>
+            <option value="Times New Roman">Times New Roman</option>
+            <option value="Segoe UI">Segoe UI</option>
+            <option value="Arial">Arial</option>
+          </select>
+        </label>
+      </div>
+      <label class="inline"><input type="checkbox" id="opt_subtitle_bold"> 中文加粗</label>
+      <label class="inline"><input type="checkbox" id="opt_subtitle_bilingual"> 双语字幕（中文下方加一行英文，需要配置大模型）</label>
+      <label class="inline"><input type="checkbox" id="opt_enable_subtitles" checked> 烧录字幕</label>
+      <label class="inline"><input type="checkbox" id="opt_highlight_keywords" checked> 高亮关键词（黄色加粗）</label>
+      <label class="inline"><input type="checkbox" id="opt_remove_fillers" checked> 语气词（嗯 / 啊 / 呃）不上字幕</label>
+      <label class="inline"><input type="checkbox" id="opt_cut_filler_clusters" checked> 语气词扎堆的地方，连画面一起剪掉</label>
+      <label>字幕上下位置 <span class="muted">（距底部，数字越大越靠上；改后需重新生成视频）</span>
+        <div class="slider-row"><input type="range" id="subtitle_position" min="0" max="60" step="1"><span id="subtitle_position_val">9%</span></div>
+      </label>
+      <label>高亮词放大 <span class="muted">（百分比）</span>
+        <div class="slider-row"><input type="range" id="highlight_scale" min="100" max="150" step="2"><span id="highlight_scale_val">112%</span></div>
+      </label>
+      <label>额外必高亮词 <span class="muted">（逗号分隔，可空）</span><input id="extra_keywords" placeholder="例如：延迟满足,幸存者偏差"></label>
+    </div>
+
+    <div class="card settings-panel" id="panel-media">
+      <div class="card-title">配图 / 画面 / 声音</div>
+      <label class="inline"><input type="checkbox" id="opt_smart_image_match" checked> 智能识别配图位置（文件名对不上时，识别图片里的文字去对台词）</label>
+      <label>配图方式
+        <select id="image_mode"><option value="fit">全屏展示（完整显示 + 模糊背景 + 入场/出场动画）</option><option value="card">居中卡片（完整显示 + 白边 + 上浮动画）</option></select>
+      </label>
+      <label>同一素材被多次提到时
+        <select id="image_repeat"><option value="first">只在第一次提到时展示</option><option value="every">每次提到都展示</option></select>
+      </label>
+      <div class="muted small" style="margin:-6px 0 10px">单张图片可单独设置：点图片右上角的 🔁 切换（默认 / 每次 / 仅首次）。</div>
+      <div class="grid3">
+        <label>画面比例
+          <select id="canvas_mode"><option value="keep">保持原比例</option><option value="vertical">竖屏 9:16（横屏自动加模糊背景）</option></select>
+        </label>
+        <label>导出分辨率
+          <select id="resolution">
+            <option value="1080p">1080P（推荐，流畅）</option>
+            <option value="2k">2K（更清晰，渲染更慢）</option>
+            <option value="4k">4K（很慢，核显压力大）</option>
+          </select>
+        </label>
+        <label>识别方式
+          <select id="asr_mode">
+            <option value="local" selected>本地 faster-whisper</option>
+            <option value="flash">录音文件识别（豆包语音专用 ASR）</option>
+            <option value="cloud">豆包大模型（方舟 Responses）</option>
+          </select>
+        </label>
+        <label id="wrap_speech_variant" hidden>语音 ASR 版本
+          <select id="speech_variant">
+            <option value="turbo" selected>极速版（同步返回，3 元/小时）</option>
+            <option value="idle">闲时版 2.0（异步轮询，约 0.77 元/小时，可能等待较久）</option>
+          </select>
+        </label>
+        <label id="wrap_cloud_model" hidden>方舟模型
+          <input id="cloud_asr_model" list="ark_model_list" placeholder="doubao-seed-2-2-turbo-261215">
+          <datalist id="ark_model_list">
+            <option value="doubao-seed-2-2-turbo-261215"></option>
+            <option value="doubao-seed-1-6-lite-251015"></option>
+            <option value="doubao-seed-1-6-250615"></option>
+          </datalist>
+        </label>
+      </div>
+      <div class="grid4">
+        <label>配图时长 s<input type="number" id="image_duration" step="0.5"></label>
+        <label>配图最小间隔 s<input type="number" id="image_min_gap" step="1"></label>
+        <label>识别模型
+          <select id="model_size">
+            <option value="base">base（最快，略糙）</option>
+            <option value="small">small（快）</option>
+            <option value="medium" selected>medium（推荐，准）</option>
+            <option value="large-v3">large-v3（最准，CPU 慢）</option>
+          </select>
+        </label>
+        <label>视频变速
+          <select id="playback_speed">
+            <option value="0.75">0.75x 慢放</option>
+            <option value="1" selected>1.0x 原速</option>
+            <option value="1.25">1.25x</option>
+            <option value="1.5">1.5x</option>
+            <option value="2">2.0x</option>
+          </select>
+        </label>
+      </div>
+      <label class="inline"><input type="checkbox" id="opt_loudnorm" checked> 人声响度统一（声音大小一致）</label>
+      <div class="grid3">
+        <label>静音阈值 dB<input type="number" id="noise_db" step="1"></label>
+        <label>最短停顿 s<input type="number" id="min_pause" step="0.05"></label>
+        <label>剪后缓冲 s<input type="number" id="keep_pad" step="0.05"></label>
+      </div>
+      <label>跳剪处轻微推镜 <span class="muted">（百分比，0=关闭；每段内部缓慢推近/推远，切点处画面尺寸连续，不会一卡一卡；网感模板常用 2~3%）</span><input type="number" id="jump_zoom" step="1" min="0" max="10"></label>
+    </div>
+
+    <div class="card settings-panel" id="panel-music">
+      <div class="card-title">背景音乐 <span class="hint">配乐铺满全片，说话时自动压低</span></div>
+      <label class="inline"><input type="checkbox" id="opt_enable_bgm"> 启用背景音乐</label>
+      <div class="music-picked" id="bgmPicked">未选择音乐</div>
+      <div class="row-between" style="margin:8px 0">
+        <span>
+          <button type="button" class="ghost small" id="bgmPickFile">从电脑选音乐</button>
+          <button type="button" class="ghost small" id="bgmPlayRaw">试听原曲</button>
+          <button type="button" class="ghost small" id="bgmClear">清空</button>
+        </span>
+        <a href="#" id="openMusicFolder" class="link">打开音乐文件夹</a>
+      </div>
+      <input type="file" id="fileMusic" accept="audio/*" class="hidden">
+
+      <div class="card-sub">音乐库 <span class="muted small" id="musicDirText"></span></div>
+      <div class="music-list" id="musicList"><div class="muted small">读取中…</div></div>
+
+      <div class="card-sub">联网找一首 <span class="muted small">（公共曲库，只取可商用授权）</span></div>
+      <label>检索词 <span class="muted">（英文更准，可留空）</span><input id="musicQuery" placeholder="calm piano minimal"></label>
+      <div class="row-between" style="margin:8px 0">
+        <button type="button" class="ghost small" id="musicAutoBtn">按内容自动选一首</button>
+        <button type="button" class="ghost small" id="musicSearchBtn">用检索词搜索</button>
+      </div>
+      <div class="music-list" id="musicOnline"><div class="muted small">还没搜索。检索接口免费但有频率限制，连续查几次要等一分钟。</div></div>
+
+      <div class="card-sub">音量 <span class="muted small">先试听，满意再剪</span></div>
+      <label>人声音量 <span class="muted" id="voice_volume_db_val">0.0 dB</span>
+        <div class="slider-row"><input type="range" id="voice_volume_db" min="-12" max="12" step="0.5"></div>
+      </label>
+      <label>背景音乐音量 <span class="muted" id="bgm_volume_db_val">-20.0 dB</span>
+        <div class="slider-row"><input type="range" id="bgm_volume_db" min="-40" max="6" step="0.5"></div>
+      </label>
+      <label class="inline"><input type="checkbox" id="opt_bgm_ducking" checked> 说话时自动压低音乐（闪避）</label>
+      <div class="grid2">
+        <label>片头淡入 / 片尾淡出 s<input type="number" id="bgm_fade" step="0.1" min="0"></label>
+        <label>从音乐第几秒开始<input type="number" id="bgm_start" step="1" min="0"></label>
+      </div>
+      <div class="row-between" style="margin-top:12px">
+        <button type="button" class="primary small" id="previewMixBtn">🎧 试听混音效果</button>
+        <span class="muted small" id="previewStatus"></span>
+      </div>
+      <audio id="previewAudio" controls class="hidden" style="width:100%;margin-top:10px"></audio>
+      <div class="muted small" style="margin-top:6px">试听取原片中间一小段，用的和成片完全相同的混音链路（响度统一 → 人声增益 / 音乐增益 → 闪避 → 混音）。</div>
+    </div>
+
+    <div class="card settings-panel" id="panel-llm">
+      <div class="card-title">大模型增强 <span class="hint">可选 · 字幕上下文纠错 + 一句话文件名智能定位</span></div>
+      <label>模型 <span class="muted">（可改为接入点 ID，改完点保存模型 ID）</span><input id="llm_model" placeholder="doubao-seed-1-6-lite-251015"></label>
+      <div class="row-between" style="margin:10px 0">
+        <span class="muted small" id="llmStatus">方舟 Key 未配置</span>
+        <span class="muted small" id="speechStatus">语音 Key 未配置</span>
+        <span><a href="#" id="llmSave" class="link">保存模型 ID</a> &nbsp; <a href="#" id="llmTest" class="link">测试连接</a></span>
+      </div>
+      <div class="muted small" style="margin-bottom:10px">
+        API Key 不在界面录入：推荐写入程序目录的 <code>.env</code>（参考 <code>.env.example</code>），也可写在 <code>config.local.json</code>（参考 <code>config.local.example.json</code>）；环境变量优先，日志中 Key 一律打码。
+      </div>
+      <label class="inline"><input type="checkbox" id="opt_enable_llm"> 启用大模型增强（未配置 Key 时自动跳过）</label>
+      <label class="inline"><input type="checkbox" id="opt_llm_correct_subtitles" checked> 字幕按上下文纠错（修正同音字、错别字，不改写）</label>
+      <label class="inline"><input type="checkbox" id="opt_llm_place_images" checked> 用大模型理解图片文件名并定位</label>
+      <label>视频主题 / 专有名词 <span class="muted">（可选，提高识别与纠错准确率）</span><input id="video_topic" placeholder="例如：这是一期讲“延迟满足”的视频，提到《少有人走的路》"></label>
+      <div class="muted small">成本参考：1 分钟口播约 0.001 元，10 分钟不到 0.02 元。</div>
+    </div>
+
+    <div class="card settings-panel" id="panel-cover">
+      <div class="card-title">封面</div>
+      <div class="grid2">
+        <label>标题 <span class="muted">（留空自动取金句）</span><input id="cover_title" placeholder="例如：假努力正在毁掉你"></label>
+        <label>副标题 <span class="muted">（可选）</span><input id="cover_subtitle" placeholder="例如：3 个方法走出内耗"></label>
+      </div>
+    </div>
+
+    <div class="card settings-panel" id="panel-publish">
+      <div class="card-title">发布辅助</div>
+      <label class="inline"><input type="checkbox" id="opt_enable_sensitive_check" checked> 检测字幕和封面中的风险词，并用 * 打码</label>
+      <div class="publish-box">
+        <div class="muted small" id="sensitiveFileText">词库文件加载中…</div>
+        <button type="button" class="ghost small" id="openSensitiveFile">打开词库文件</button>
+      </div>
+      <div class="result-box" id="sensitiveResult">运行任务后在这里显示检测结果。</div>
+
+      <label class="inline"><input type="checkbox" id="opt_enable_topic_recommend" checked> 根据视频主题推荐发布话题</label>
+      <label>话题数量
+        <select id="topic_count">
+          <option value="5">5 个</option>
+          <option value="8" selected>8 个</option>
+          <option value="10">10 个</option>
+        </select>
+      </label>
+      <div class="topic-box" id="topicResult">运行任务后在这里显示推荐话题。</div>
+      <button type="button" class="ghost small" id="copyTopics">复制话题</button>
+    </div>
+    </div>
+  </section>
+</main>
+<input type="file" id="fileVideo" accept="video/*" class="hidden">
+<input type="file" id="fileImages" accept="image/*" multiple class="hidden">
+
+<div class="modal hidden" id="saveModal" role="dialog" aria-modal="true" aria-labelledby="saveModalTitle">
+  <div class="modal-card">
+    <div class="modal-title" id="saveModalTitle">保存参数</div>
+    <div class="modal-desc">
+      当前设置是否保存为默认参数？
+      <div class="muted small" style="margin-top:10px;line-height:1.8">
+        · <b>保存为默认</b>：写入 <code>config.defaults.json</code>，重启服务后仍然生效，也可直接编辑该文件改默认值。<br>
+        · <b>仅本次使用</b>：不改动默认参数，点"一键智能剪辑"时仍按当前设置执行。
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="primary" id="saveAsDefault">保存为默认</button>
+      <button type="button" class="ghost" id="saveTempOnly">仅本次使用</button>
+      <button type="button" class="ghost" id="saveCancel">取消</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js?v=20261220-zoom2"></script>
+</body>
+</html>
+
+
+
+
+
+
