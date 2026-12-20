@@ -1,9 +1,18 @@
 # AutoCut · 一键口播剪辑工作台
 
+[![License](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/mengenqing/autocut?label=release)](https://github.com/mengenqing/autocut/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows-0078D4)](https://github.com/mengenqing/autocut)
+[![Python](https://img.shields.io/badge/python-3.12-3776AB)](https://www.python.org/)
+
 一个在本机运行的小工具：选好口播视频和图片素材，点一下，自动完成
 **跳剪（去停顿）→ 配图插入 → 字幕 + 关键词高亮 → 封面**，输出成片、封面、SRT/ASS 字幕和剪辑报告。
 
 默认流程在本机运行，不上传视频；云端识别和大模型增强是可选项，不配置也能完整使用。
+
+<p align="center">
+  <img src="docs/screenshot.png" alt="AutoCut 界面：左侧选视频和图片素材，右侧按页签调参数" width="900">
+</p>
 
 ## 环境要求
 
@@ -123,6 +132,7 @@ start.bat          启动入口
 app/               后端：pipeline（流水线）、asr（识别）、silence（跳剪）、subtitles（字幕）、images（配图）、cover（封面）、publish（发布辅助）、music（配乐）、audiomix（混音）
 data/              可维护的风险词配置
 web/               界面（原生 HTML/CSS/JS，无构建步骤）
+docs/              界面截图等文档素材
 assets/fonts/      开源字幕字体（SIL OFL 1.1，见其 LICENSE.txt）
 music/             背景音乐目录（不含示例曲目，请自备授权音乐）
 output/            成片输出（不入库）
