@@ -11,7 +11,7 @@ const api = async (url, body) => {
 };
 const mediaUrl = (p) => "/media?path=" + encodeURIComponent(p);
 
-const state = { video: null, images: [], settings: {}, defaults: {}, serverStartedAt: 0, dirty: false, running: false, poll: null };
+const state = { videos: [], images: [], settings: {}, defaults: {}, serverStartedAt: 0, dirty: false, running: false, poll: null };
 
 // ---------- 参数绑定 ----------
 const FIELDS = ["noise_db", "min_pause", "keep_pad", "image_duration", "image_min_gap", "image_mode", "image_repeat",
@@ -451,7 +451,7 @@ $("musicAutoBtn").addEventListener("click", async (e) => {
 
 $("previewMixBtn").addEventListener("click", async () => {
   if (previewBusy) return;
-  if (!state.video) return alert("请先选择口播视频");
+  if (!state.videos[0]) return alert("请先选择口播视频");
   if (!state.settings.bgm_path) return alert("请先选择或下载一首配乐");
   const s = collectSettings();
   previewBusy = true;
@@ -462,7 +462,7 @@ $("previewMixBtn").addEventListener("click", async () => {
   setPreviewStatus("正在用成片同一条混音链路渲染…");
   try {
     const r = await api("/api/preview/mix", {
-      video: state.video, music: s.bgm_path,
+      video: state.videos[0], music: s.bgm_path,
       voice_db: s.voice_volume_db, music_db: s.bgm_volume_db,
       ducking: s.bgm_ducking, loudnorm: s.enable_loudnorm,
       fade: s.bgm_fade, music_start: s.bgm_start, duration: 20,
@@ -486,14 +486,14 @@ async function pick(kind) {
   try {
     const r = await api("/api/pick", { kind });
     if (!r.paths || !r.paths.length) return;
-    if (kind === "video") setVideo(r.paths[0]);
+    if (kind === "video") addVideos(r.paths);
     if (kind === "images") addImages(r.paths);
     if (kind === "music") chooseMusic(r.paths[0]);
   } catch (err) { alert("选择失败：" + err.message); }
 }
 $("pickVideo").addEventListener("click", (e) => { e.preventDefault(); pick("video"); });
 $("pickImages").addEventListener("click", (e) => { e.preventDefault(); pick("images"); });
-$("fileVideo").addEventListener("change", (e) => { if (e.target.files[0]) upload([e.target.files[0]], "video"); e.target.value = ""; });
+$("fileVideo").addEventListener("change", (e) => { if (e.target.files.length) upload([...e.target.files], "video"); e.target.value = ""; });
 $("fileImages").addEventListener("change", (e) => { upload([...e.target.files], "image"); e.target.value = ""; });
 $("clearImages").addEventListener("click", (e) => { e.preventDefault(); state.images = []; renderImages(); });
 
@@ -505,18 +505,64 @@ async function upload(files, kind) {
   const j = await r.json();
   if (!r.ok) return alert("上传失败：" + (j.detail || r.status));
   if (kind === "music") return chooseMusic(j.paths[0]);
-  if (kind === "video") setVideo(j.paths[0]); else addImages(j.paths);
-}function setVideo(p) {
-  state.video = p;
-  $("videoPill").classList.remove("hidden");
-  $("videoPill").innerHTML = `🎬 <span title="${p}">${p.split(/[\\/]/).pop()}</span> <a href="#" onclick="window._clearVideo();return false">移除</a>`;
-  api("/api/probe", { path: p }).then((i) => {
-    $("videoProbe").classList.remove("hidden");
-    $("videoProbe").textContent = `时长 ${i.duration.toFixed(1)}s · ${i.width}×${i.height} · ${i.fps}fps ${i.has_audio ? "" : "· ⚠ 无音轨"}`;
-  }).catch(() => {});
-  $("dropVideo").querySelector(".drop-text").classList.add("hidden");
+  if (kind === "video") addVideos(j.paths); else addImages(j.paths);
 }
-window._clearVideo = () => { state.video = null; $("videoPill").classList.add("hidden"); $("videoProbe").classList.add("hidden"); $("dropVideo").querySelector(".drop-text").classList.remove("hidden"); };
+
+// 口播视频：可多段，按列表顺序拼接
+function addVideos(paths) {
+  paths.forEach((p) => { if (!state.videos.includes(p)) state.videos.push(p); });
+  renderVideos();
+}
+function renderVideos() {
+  const box = $("videoList");
+  box.innerHTML = "";
+  state.videos.forEach((p, i) => {
+    const d = document.createElement("div");
+    d.className = "vitem";
+    d.innerHTML = `<span class="vno">${i + 1}</span>
+      <span class="vname" title="${p}">${p.split(/[\\/]/).pop()}</span>
+      <span class="vmeta" data-meta="${i}"></span>
+      <span class="vbtn" data-up="${i}" title="上移">▲</span>
+      <span class="vbtn" data-down="${i}" title="下移">▼</span>
+      <span class="vbtn" data-del="${i}" title="移除">✕</span>`;
+    box.appendChild(d);
+  });
+  box.querySelectorAll("[data-del]").forEach((el) => {
+    el.onclick = () => { state.videos.splice(+el.dataset.del, 1); renderVideos(); };
+  });
+  box.querySelectorAll("[data-up]").forEach((el) => {
+    el.onclick = () => {
+      const i = +el.dataset.up;
+      if (i > 0) { [state.videos[i - 1], state.videos[i]] = [state.videos[i], state.videos[i - 1]]; renderVideos(); }
+    };
+  });
+  box.querySelectorAll("[data-down]").forEach((el) => {
+    el.onclick = () => {
+      const i = +el.dataset.down;
+      if (i < state.videos.length - 1) {
+        [state.videos[i + 1], state.videos[i]] = [state.videos[i], state.videos[i + 1]]; renderVideos();
+      }
+    };
+  });
+  $("dropVideo").querySelector(".drop-text").classList.toggle("hidden", state.videos.length > 0);
+  probeVideos();
+}
+let videoProbeSeq = 0;
+function probeVideos() {
+  const tip = $("videoProbe");
+  if (!state.videos.length) { tip.classList.add("hidden"); tip.textContent = ""; return; }
+  const seq = ++videoProbeSeq;
+  Promise.all(state.videos.map((p) => api("/api/probe", { path: p }).catch(() => null))).then((list) => {
+    if (seq !== videoProbeSeq) return;          // 连续上传时只让最后一次结果生效
+    const metas = list.map((x) => (x
+      ? `${x.duration.toFixed(1)}s · ${x.width}×${x.height}${x.has_audio ? "" : " · ⚠ 无音轨"}`
+      : "读取失败"));
+    document.querySelectorAll("[data-meta]").forEach((n, i) => { n.textContent = metas[i] || ""; });
+    const total = list.filter(Boolean).reduce((a, b) => a + b.duration, 0);
+    tip.classList.remove("hidden");
+    tip.textContent = `共 ${state.videos.length} 段，合计 ${total.toFixed(1)}s，按上表顺序拼接`;
+  });
+}
 function addImages(paths) {
   state.images = [...state.images, ...paths.filter((p) => !state.images.includes(p))];
   renderImages();
@@ -549,7 +595,7 @@ function bindDrop(el, handler) {
     const files = [...e.dataTransfer.files];
     const vids = files.filter((f) => f.type.startsWith("video/"));
     const imgs = files.filter((f) => f.type.startsWith("image/"));
-    if (vids.length) upload([vids[0]], "video");
+    if (vids.length) upload(vids, "video");
     if (imgs.length) upload(imgs, "image");
     handler && handler(files);
   });
@@ -558,12 +604,12 @@ bindDrop($("dropVideo")); bindDrop($("dropImages"));
 
 // ---------- 任务 ----------
 $("startBtn").addEventListener("click", async () => {
-  if (!state.video) return alert("请先选择口播视频");
+  if (!state.videos.length) return alert("请先选择口播视频");
   const s = collectSettings();
   $("startBtn").disabled = true; $("cancelBtn").classList.remove("hidden"); $("errorBox").classList.add("hidden");
   $("progressWrap").classList.remove("hidden"); $("log").classList.remove("hidden"); $("resultCard").classList.add("hidden");
   try {
-    await api("/api/job/start", { video: state.video, images: state.images, settings: s });
+    await api("/api/job/start", { video: state.videos[0], videos: state.videos, images: state.images, settings: s });
     poll();
   } catch (err) { showError(err.message); finishUi(); }
 });
@@ -592,7 +638,9 @@ function renderResult(j) {
     <div class="stat">跳剪<b>${s.cuts} 处</b></div><div class="stat">配图<b>${s.images} 张</b></div>
     <div class="stat">字幕<b>${s.cues} 条</b></div><div class="stat">耗时<b>${s.elapsed}s</b></div>`
     + (r.bgm ? `<div class="stat">配乐<b>${r.bgm.name}</b></div><div class="stat">音乐音量<b>${r.bgm.music_volume_db} dB</b></div>` : "");
-  $("outVideo").src = mediaUrl(r.video); $("outCover").src = mediaUrl(r.cover);
+  $("outVideo").src = mediaUrl(r.video); $("outCover").src = mediaUrl(r.cover_vertical || r.cover);
+  const ch = $("outCoverH");
+  if (ch) { ch.src = mediaUrl(r.cover_horizontal || r.cover); }
   renderPublishResult(r);
   $("openFolder").onclick = (e) => { e.preventDefault(); api("/api/open", { path: r.dir }); };
   $("outFiles").textContent = r.video.split(/[\\/]/).pop();
@@ -649,4 +697,6 @@ $("llmTest").addEventListener("click", async (e) => {
   if (st.job && st.job.status === "running") { $("startBtn").disabled = true; $("cancelBtn").classList.remove("hidden"); $("progressWrap").classList.remove("hidden"); $("log").classList.remove("hidden"); poll(); }
   if (st.job && st.job.status === "done" && st.job.result) { renderResult(st.job); }
 })();
+
+
 

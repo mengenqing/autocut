@@ -39,8 +39,35 @@ class CutPlan:
         return self.total_before
 
 
+def speech_level_db(media: str) -> float:
+    """估算人声响度：按 1 秒窗口取 RMS，取偏响的那部分（第 70 百分位）作为说话电平。"""
+    try:
+        err = run_ffmpeg(["-i", media, "-af",
+                          "astats=metadata=1:reset=16000,ametadata=print:key=lavfi.astats.Overall.RMS_level",
+                          "-f", "null", "-"], loglevel="info")
+    except FFmpegError:
+        return -20.0
+    vals = sorted(float(m.group(1)) for m in re.finditer(r"RMS_level=([-\d.]+)", err)
+                  if float(m.group(1)) > -90)
+    if not vals:
+        return -20.0
+    return vals[int(len(vals) * 0.7)]
+
+
+def effective_noise_db(media: str, noise_db: float) -> tuple[float, float]:
+    """返回 (实际使用的静音阈值, 说话电平)。
+
+    固定阈值对录音偏轻的片段会失效：说话电平只有 -36dB 的录屏，用 -32dB 做阈值会把
+    整段人声都判成静音、整段剪掉，成片看起来像被加速。这里把阈值限制在“说话电平以下
+    至少 10dB”，人声再轻也不会被误剪。
+    """
+    level = speech_level_db(media)
+    return min(noise_db, level - 10.0), level
+
+
 def detect_silence(media: str, noise_db: float, min_dur: float) -> list[tuple[float, float]]:
     """返回静音区间列表 [(start, end)]，单位秒。"""
+    noise_db, _level = effective_noise_db(media, noise_db)
     try:
         err = run_ffmpeg(["-i", media, "-af", f"silencedetect=noise={noise_db}dB:d={min_dur}",
                           "-f", "null", "-"], loglevel="info")

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AutoCut · 一键口播剪辑工作台</title>
-<link rel="stylesheet" href="style.css?v=20261220-zoom2">
+<link rel="stylesheet" href="style.css?v=20261220-covers2">
 </head>
 <body>
 <header class="topbar">
@@ -16,12 +16,12 @@
   <!-- 左：素材 -->
   <section class="col">
     <div class="card">
-      <div class="card-title">1 · 口播视频</div>
+      <div class="card-title">1 · 口播视频 <span class="hint">可传多段，按下表顺序拼接：第 1 段在最前，第 2 段接在后面</span></div>
       <div class="drop" id="dropVideo">
         <div class="drop-icon">🎬</div>
-        <div class="drop-text">把视频拖到这里，或 <a href="#" id="pickVideo">从电脑选择</a></div>
-        <div class="file-pill hidden" id="videoPill"></div>
+        <div class="drop-text">把视频拖到这里（可多选），或 <a href="#" id="pickVideo">从电脑选择</a></div>
       </div>
+      <div class="vlist" id="videoList"></div>
       <div class="probe hidden" id="videoProbe"></div>
     </div>
 
@@ -54,7 +54,8 @@
       <div class="stats" id="stats"></div>
       <div class="result-grid">
         <div><div class="muted small">成片</div><video id="outVideo" controls></video></div>
-        <div><div class="muted small">封面</div><img id="outCover" alt="封面"></div>
+        <div><div class="muted small">封面 · 竖屏</div><img id="outCover" alt="封面"></div>
+        <div><div class="muted small">封面 · 横屏</div><img id="outCoverH" alt="横屏封面"></div>
       </div>
       <div class="row-between">
         <a href="#" id="openFolder" class="link">打开输出文件夹</a>
@@ -132,7 +133,7 @@
       <div class="muted small" style="margin:-6px 0 10px">单张图片可单独设置：点图片右上角的 🔁 切换（默认 / 每次 / 仅首次）。</div>
       <div class="grid3">
         <label>画面比例
-          <select id="canvas_mode"><option value="keep">保持原比例</option><option value="vertical">竖屏 9:16（横屏自动加模糊背景）</option></select>
+          <select id="canvas_mode"><option value="keep">保持原比例</option><option value="vertical">竖屏 9:16（横屏自动加模糊背景）</option><option value="landscape">横屏 16:9（竖屏自动加模糊背景）</option></select>
         </label>
         <label>导出分辨率
           <select id="resolution">
@@ -308,9 +309,12 @@
   </div>
 </div>
 
-<script src="app.js?v=20261220-zoom2"></script>
+<script src="app.js?v=20261220-covers2"></script>
 </body>
 </html>
+
+
+
 
 
 

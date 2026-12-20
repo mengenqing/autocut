@@ -30,12 +30,32 @@ def extract_frame(video: Path, t: float, out: Path) -> Path:
 
 
 def _fit(img: Image.Image, w: int, h: int) -> Image.Image:
+    """铺满画布。比例一致直接裁切居中；比例不一致（横竖混剪）用模糊放大版垫底，
+    主体完整缩小居中，和成片的画面处理方式一致。"""
     img = img.convert("RGB")
-    scale = max(w / img.width, h / img.height)
-    img = img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
-    left = (img.width - w) // 2
-    top = (img.height - h) // 2
-    return img.crop((left, top, left + w, top + h))
+    if abs(img.width / img.height - w / h) <= 0.02:
+        scale = max(w / img.width, h / img.height)
+        img = img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
+        left = (img.width - w) // 2
+        top = (img.height - h) // 2
+        return img.crop((left, top, left + w, top + h))
+    bg = _fit_blur(img, w, h)
+    scale = min(w / img.width, h / img.height)
+    fg = img.resize((max(2, round(img.width * scale)), max(2, round(img.height * scale))), Image.LANCZOS)
+    bg.paste(fg, ((w - fg.width) // 2, (h - fg.height) // 2))
+    return bg
+
+
+def _fit_blur(img: Image.Image, w: int, h: int) -> Image.Image:
+    """同一帧缩小、模糊、放大，作为垫底背景（与视频里的模糊背景一致）。"""
+    from PIL import ImageFilter
+
+    from PIL import ImageFilter
+
+    small_w = max(2, w // 8)
+    small_h = max(2, h // 8)
+    bg = img.resize((small_w, small_h), Image.BILINEAR)
+    return bg.filter(ImageFilter.GaussianBlur(6)).resize((w, h), Image.BILINEAR)
 
 
 def _gradient(size: tuple[int, int], vertical: bool, strong: int = 170) -> Image.Image:
@@ -99,11 +119,15 @@ def _highlight_set(line: str, keywords: list[str]) -> set[int]:
 
 
 def _draw_rich(draw: ImageDraw.ImageDraw, lines: list[str], x: int, y: int, font,
-               keywords: list[str], fill, highlight, line_gap: int, stroke_width: int) -> int:
-    """逐字绘制，命中关键词的字用高亮色；黑色描边保证在复杂背景上清晰。"""
+               keywords: list[str], fill, highlight, line_gap: int, stroke_width: int,
+               center_w: int | None = None) -> int:
+    """逐字绘制，命中关键词的字用高亮色；黑色描边保证在复杂背景上清晰。
+
+    center_w 给定时按该宽度逐行居中（横屏封面用），否则从 x 开始左对齐。
+    """
     for line in lines:
         hit = _highlight_set(line, keywords)
-        cx = x
+        cx = (center_w - font.getlength(line)) / 2 if center_w else x
         for idx, ch in enumerate(line):
             draw.text(
                 (cx, y), ch, font=font,
@@ -126,7 +150,14 @@ def make_cover(frame: Path, out: Path, title: str, subtitle: str, keywords: list
     # 字号/边距随画布短边缩放，2K/4K 封面不会显得字小
     s = min(W, H) / 1080
     base = _fit(Image.open(frame), W, H)
-    mask = _gradient((W, H), vertical, strong=200 if vertical else 185)
+    if vertical:
+        mask = _gradient((W, H), True, strong=200)
+    else:
+        # 横屏文字水平居中、放在下三分之一（人物通常在中间，避免压脸）：
+        # 整幅轻压暗 + 下半部渐深
+        from PIL import ImageChops
+        floor = Image.new("L", (W, H), 70)
+        mask = ImageChops.lighter(floor, _gradient((W, H), True, strong=200))
     dark = Image.new("RGB", (W, H), (0, 0, 0))
     base = Image.composite(dark, base, mask)
     draw = ImageDraw.Draw(base)
@@ -137,7 +168,7 @@ def make_cover(frame: Path, out: Path, title: str, subtitle: str, keywords: list
     if vertical:
         text_x, max_w = round(80 * s), W - round(160 * s)
     else:
-        text_x, max_w = round(110 * s), int(W * 0.52)
+        text_x, max_w = round(110 * s), int(W * 0.8)
 
     lines = _wrap(title.strip() or "点击查看", title_font, max_w)
     sub_lines = _wrap(subtitle.strip(), sub_font, max_w) if subtitle.strip() else []
@@ -149,23 +180,26 @@ def make_cover(frame: Path, out: Path, title: str, subtitle: str, keywords: list
         # 文字块中心落在画面 58% 高度处，集中显示、不再靠上
         text_y = round(H * 0.58 - total_h / 2)
         text_y = max(round(H * 0.18), min(text_y, round(H * 0.72)))
+        # 标题左侧装饰条
+        bar_w = round(14 * s)
+        draw.rounded_rectangle((text_x - round(36 * s), text_y + round(8 * s),
+                               text_x - round(36 * s) + bar_w, text_y + total_h - round(14 * s)),
+                               radius=max(4, round(6 * s)), fill=YELLOW)
     else:
-        text_y = (H - total_h) // 2 - round(20 * s)
-    # 标题左侧装饰条
-    bar_w = round(14 * s)
-    draw.rounded_rectangle((text_x - round(36 * s), text_y + round(8 * s),
-                           text_x - round(36 * s) + bar_w, text_y + total_h - round(14 * s)),
-                           radius=max(4, round(6 * s)), fill=YELLOW)
+        # 水平居中；竖直放在下三分之一，避开画面中间的人物
+        text_y = round(H * 0.66 - total_h / 2)
+        text_y = max(round(H * 0.3), min(text_y, H - total_h - round(60 * s)))
     title_stroke = max(2, round(7 * s))
     sub_stroke = max(2, round(4 * s))
     # 黄字黑边在手机缩略图上更醒目；关键词用白字黑边区分。
     bottom = _draw_rich(draw, lines, text_x, text_y, title_font, keywords, YELLOW, WHITE,
-                        line_gap, title_stroke)
+                        line_gap, title_stroke, center_w=None if vertical else W)
     if sub_lines:
         y = bottom + round(30 * s)
         for line in sub_lines:
+            sx = text_x if vertical else (W - sub_font.getlength(line)) / 2
             draw.text(
-                (text_x, y), line, font=sub_font, fill=WHITE,
+                (sx, y), line, font=sub_font, fill=WHITE,
                 stroke_width=sub_stroke, stroke_fill=(0, 0, 0),
             )
             y += sub_font.size + round(10 * s)

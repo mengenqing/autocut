@@ -101,9 +101,9 @@ def native_pick(kind: str, title: str, multiple: bool = False) -> list[str]:
                 p = filedialog.askdirectory(title=title, parent=root)
                 result["paths"] = [p] if p else []
             elif kind == "video":
-                p = filedialog.askopenfilename(title=title, parent=root, filetypes=[
+                picked = filedialog.askopenfilenames(title=title, parent=root, filetypes=[
                     ("视频文件", "*.mp4 *.mov *.mkv *.avi *.m4v *.flv *.webm *.ts"), ("所有文件", "*.*")])
-                result["paths"] = [p] if p else []
+                result["paths"] = list(picked)
             elif kind == "music":
                 p = filedialog.askopenfilename(title=title, parent=root, filetypes=[
                     ("音频文件", "*.mp3 *.m4a *.wav *.aac *.flac *.ogg *.opus"), ("所有文件", "*.*")])
@@ -149,7 +149,7 @@ class Job:
 job = Job()
 
 
-def _run_job(video: str, images: list[str], settings: dict) -> None:
+def _run_job(videos: list[str], images: list[str], settings: dict) -> None:
     job_dir = WORK_DIR / datetime.now().strftime("%Y%m%d_%H%M%S")
     job_dir.mkdir(parents=True, exist_ok=True)
     # 只保留最近 2 个工作目录
@@ -164,9 +164,12 @@ def _run_job(video: str, images: list[str], settings: dict) -> None:
         job.logs.append(f"[{datetime.now():%H:%M:%S}] {msg}")
 
     try:
-        res = run_pipeline(video, images, settings, job_dir, OUTPUT_DIR, job.cancel, progress, log)
+        res = run_pipeline(videos[0], images, settings, job_dir, OUTPUT_DIR, job.cancel, progress, log,
+                           videos=videos)
         job.result = {
             "dir": str(res.output_dir), "video": str(res.video), "cover": str(res.cover),
+            "cover_vertical": str(res.cover_vertical) if res.cover_vertical else None,
+            "cover_horizontal": str(res.cover_horizontal) if res.cover_horizontal else None,
             "srt": str(res.srt) if res.srt else None, "ass": str(res.ass) if res.ass else None,
             "summary": res.summary, "sensitive_hits": res.sensitive_hits,
             "topics": res.topics, "topic_source": res.topic_source,
@@ -188,7 +191,8 @@ def _run_job(video: str, images: list[str], settings: dict) -> None:
 
 # ---------- 请求模型 ----------
 class StartRequest(BaseModel):
-    video: str
+    video: str | None = None
+    videos: list[str] = []
     images: list[str] = []
     settings: dict = {}
 
@@ -295,7 +299,7 @@ def pick(req: PickRequest) -> dict:
               "music": "选择背景音乐"}
     if kind not in titles:
         raise HTTPException(400, "kind 无效")
-    return {"paths": native_pick(kind, titles[kind], multiple=kind == "images")}
+    return {"paths": native_pick(kind, titles[kind], multiple=kind in ("images", "video"))}
 
 
 @app.post("/api/upload")
@@ -438,8 +442,14 @@ def preview_mix(req: PreviewRequest) -> dict:
 def start(req: StartRequest) -> dict:
     if job.status == "running":
         raise HTTPException(409, "已有任务在运行")
-    if not Path(req.video).exists():
-        raise HTTPException(400, "视频文件不存在")
+    videos = [p for p in (req.videos or []) if str(p).strip()]
+    if not videos and req.video:
+        videos = [req.video]
+    if not videos:
+        raise HTTPException(400, "请先选择口播视频")
+    for p in videos:
+        if not Path(p).exists():
+            raise HTTPException(400, f"视频文件不存在：{Path(p).name}")
     for p in req.images:
         if not Path(p).exists():
             raise HTTPException(400, f"图片不存在：{p}")
@@ -448,8 +458,9 @@ def start(req: StartRequest) -> dict:
     job.status = "running"
     job.stage = "准备中"
     job.started_at = time.time()
-    job.logs.append(f"任务开始：{Path(req.video).name}，{len(req.images)} 张图片")
-    threading.Thread(target=_run_job, args=(req.video, req.images, _merged_settings(req.settings)), daemon=True).start()
+    names = "、".join(Path(p).name for p in videos)
+    job.logs.append(f"任务开始：{names}（{len(videos)} 段），{len(req.images)} 张图片")
+    threading.Thread(target=_run_job, args=(videos, req.images, _merged_settings(req.settings)), daemon=True).start()
     return {"id": job.id}
 
 

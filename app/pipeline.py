@@ -40,6 +40,8 @@ class JobResult:
     srt: Path | None
     ass: Path | None
     report: Path
+    cover_vertical: Path | None = None
+    cover_horizontal: Path | None = None
     summary: dict = field(default_factory=dict)
     sensitive_hits: list[dict] = field(default_factory=list)
     topics: list[str] = field(default_factory=list)
@@ -61,29 +63,44 @@ RES_BOX = {
 }
 
 
-def target_dimensions(src_w: int, src_h: int, vertical: bool, tier: str) -> tuple[int, int]:
-    """按源比例与导出档位计算成片画布（偶数尺寸）。低清源会被放大到目标档位。"""
+def target_dimensions(src_w: int, src_h: int, mode, tier: str) -> tuple[int, int]:
+    """按源比例与画布模式计算成片画布（偶数尺寸）。
+
+    mode：keep 保持原比例 | vertical 竖屏 9:16 | landscape 横屏 16:9。
+    低清源会被放大到目标档位。
+    """
+    if isinstance(mode, bool):          # 兼容旧的布尔参数
+        mode = "vertical" if mode else "keep"
     short_t, long_t = RES_BOX.get(tier, RES_BOX["1080p"])
-    if vertical and src_w >= src_h:
-        return short_t, long_t                       # 横屏转竖屏：固定 9:16 模糊背景画布
-    if vertical:
+    if mode == "vertical":
+        if src_w >= src_h:
+            return short_t, long_t                       # 横屏转竖屏：固定 9:16 模糊背景画布
         ratio = min(short_t / min(src_w, src_h), long_t / max(src_w, src_h))
-    else:
-        ratio = long_t / max(src_w, src_h)          # 保持比例：长边对齐目标
+        return _even(src_w * ratio), _even(src_h * ratio)
+    if mode == "landscape":
+        if src_h > src_w:
+            return long_t, short_t                       # 竖屏转横屏：固定 16:9 模糊背景画布
+        ratio = min(long_t / max(src_w, src_h), short_t / min(src_w, src_h))
+        return _even(src_w * ratio), _even(src_h * ratio)
+    ratio = long_t / max(src_w, src_h)                   # 保持比例：长边对齐目标
     return _even(src_w * ratio), _even(src_h * ratio)
 
 
+
 def build_filter_graph(keeps: list[tuple[float, float]], placements, out_w: int, out_h: int,
-                       fps: int, vertical: bool, src_w: int, src_h: int,
+                       fps: int, canvas_mode, src_w: int, src_h: int,
                        image_mode: str, loudnorm: bool, ass_name: str | None, n_images: int,
                        audio: dict | None = None, jump_zoom: float = 0.0) -> tuple[list[str], str]:
     """返回 (filter_complex 文本, 视频输出标签)。图片输入编号从 1 开始。
 
-    jump_zoom：跳剪处交替放大百分之几（网感模板用轻微缩放掩盖接缝），0 表示不放大。
+    canvas_mode：keep / vertical / landscape，前两者之外的比例差用模糊背景填充。
+    jump_zoom：跳剪处推镜百分比（整片一条连续缩放曲线），0 表示不推。
     """
     f = []
     audio = audio or {}
     total = float(audio.get("total") or 0.0)
+    if isinstance(canvas_mode, bool):        # 兼容旧的 vertical 布尔参数
+        canvas_mode = "vertical" if canvas_mode else "keep"
     zoom = max(0.0, min(10.0, float(jump_zoom or 0.0)))
     can_zoom = zoom > 0 and src_w % 2 == 0 and src_h % 2 == 0
     if len(keeps) > 1 or keeps[0][0] > 0.01:
@@ -121,11 +138,12 @@ def build_filter_graph(keeps: list[tuple[float, float]], placements, out_w: int,
     else:
         vcat = "vcat"
 
-    # 画布
-    if vertical and src_w >= src_h:
+    # 画布：目标比例与源比例不一致时，用同一帧的模糊放大版铺满，主体完整不裁切
+    fill_blur = canvas_mode != "keep" and abs((src_w / src_h) - (out_w / out_h)) > 0.02
+    if fill_blur:
         f.append(f"[{vcat}]split=2[bg][fg]")
         # 先缩小再模糊再放大，画质够用且快数倍
-        bw, bh = out_w // 4, out_h // 4
+        bw, bh = _even(out_w // 4), _even(out_h // 4)
         f.append(f"[bg]scale={bw}:{bh}:force_original_aspect_ratio=increase,"
                  f"crop={bw}:{bh},boxblur=luma_radius=8:luma_power=2,scale={out_w}:{out_h}[bg2]")
         f.append(f"[fg]scale={out_w}:-2:flags=lanczos[fg2]")
@@ -188,16 +206,90 @@ def build_filter_graph(keeps: list[tuple[float, float]], placements, out_w: int,
     return f, "vout"
 
 
+def merge_sources(paths: list[str], out_path: Path, canvas_mode: str, tier: str, fps: int,
+                  cancel: CancelToken, progress: ProgressFn, log: LogFn) -> float:
+    """按给定顺序把多段视频拼成一条，返回总时长。
+
+    统一到同一个画布：比例一致的直接缩放；比例不一致的（横竖混剪）用同一帧的
+    模糊放大版铺满，主体完整显示、不裁切。同时统一帧率与音频格式（48k 立体声），
+    没有音轨的段落补静音，保证后续静音分析、识别、跳剪的时间轴是一条直线。
+    """
+    infos = [probe(p) for p in paths]
+    cw, ch = target_dimensions(infos[0]["width"], infos[0]["height"], canvas_mode, tier)
+    log(f"合并 {len(paths)} 段视频 → 统一画布 {cw}x{ch}（{canvas_mode}）")
+    total = sum(max(0.1, inf["duration"]) for inf in infos)
+
+    args: list[str] = []
+    parts: list[str] = []
+    idx = 0
+    for i, (p, inf) in enumerate(zip(paths, infos)):
+        args += ["-i", p]
+        vi = idx
+        idx += 1
+        same_ar = abs((inf["width"] / inf["height"]) - (cw / ch)) <= 0.02
+        if same_ar:
+            parts.append(f"[{vi}:v]scale={cw}:{ch}:force_original_aspect_ratio=decrease,"
+                         f"pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2,fps={fps},setsar=1[v{i}]")
+        else:
+            bw, bh = _even(cw // 4), _even(ch // 4)
+            parts.append(
+                f"[{vi}:v]split=2[m{i}][n{i}];"
+                f"[m{i}]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},"
+                f"boxblur=luma_radius=8:luma_power=2,scale={cw}:{ch}[b{i}];"
+                f"[n{i}]scale={cw}:{ch}:force_original_aspect_ratio=decrease[f{i}];"
+                f"[b{i}][f{i}]overlay=(W-w)/2:(H-h)/2,fps={fps},setsar=1[v{i}]")
+        if inf["has_audio"]:
+            parts.append(f"[{vi}:a]aresample=48000,"
+                         f"aformat=sample_fmts=fltp:channel_layouts=stereo[a{i}]")
+        else:
+            args += ["-f", "lavfi", "-t", f"{max(0.1, inf['duration']):.3f}",
+                     "-i", "anullsrc=r=48000:cl=stereo"]
+            ai = idx
+            idx += 1
+            parts.append(f"[{ai}:a]aresample=48000,"
+                         f"aformat=sample_fmts=fltp:channel_layouts=stereo[a{i}]")
+    joined = "".join(f"[v{i}][a{i}]" for i in range(len(paths)))
+    parts.append(f"{joined}concat=n={len(paths)}:v=1:a=1[vout][aout]")
+
+    progress("合并多段视频", 0.005)
+    run_ffmpeg(args + ["-filter_complex", ";".join(parts), "-map", "[vout]", "-map", "[aout]",
+                       "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                       "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+                       "-movflags", "+faststart", str(out_path)],
+               cwd=out_path.parent, cancel=cancel, total_duration=total,
+               on_progress=lambda r: progress("合并多段视频", 0.005 + 0.03 * r))
+    return total
+
+
 def run_pipeline(video: str, images: list[str], settings: dict, work_dir: Path,
                  output_root: Path, cancel: CancelToken,
-                 progress: ProgressFn, log: LogFn) -> JobResult:
+                 progress: ProgressFn, log: LogFn,
+                 videos: list[str] | None = None) -> JobResult:
     t0 = time.time()
     work_dir.mkdir(parents=True, exist_ok=True)
-    orig_stem = Path(video).stem
+    paths = [str(p) for p in (videos or []) if str(p).strip()]
+    if not paths:
+        paths = [str(video)] if video else []
+    if not paths:
+        raise RuntimeError("没有选择口播视频。")
+    for p in paths:
+        if not Path(p).exists():
+            raise FileNotFoundError(f"视频不存在：{p}")
+    orig_stem = Path(paths[0]).stem
     out_dir = output_root / f"{orig_stem}_AutoCut_{datetime.now():%Y%m%d_%H%M}"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # 0. 变速：先变速，后续静音分析、识别、跳剪、封面都基于变速后的文件，字幕天然对齐
+    # 0a. 多段视频按拖入顺序合并成一条（统一画布/帧率/音频）
+    video = paths[0]
+    if len(paths) > 1:
+        merged = work_dir / "merged.mp4"
+        merged_fps = max(24, min(60, round(probe(paths[0])["fps"])))
+        merge_sources(paths, merged, settings.get("canvas_mode", "keep"),
+                      settings.get("resolution", "1080p"), merged_fps, cancel, progress, log)
+        video = str(merged)
+        log(f"已合并 {len(paths)} 段：{' → '.join(Path(p).name for p in paths)}")
+
+    # 0b. 变速：先变速，后续静音分析、识别、跳剪、封面都基于变速后的文件，字幕天然对齐
     speed = float(settings.get("playback_speed", 1.0) or 1.0)
     if abs(speed - 1.0) > 0.001:
         progress("视频变速", 0.01)
@@ -223,8 +315,17 @@ def run_pipeline(video: str, images: list[str], settings: dict, work_dir: Path,
     extract_audio_16k(video, wav, cancel)
     progress("分析停顿", 0.05)
     if settings["enable_jumpcut"]:
-        silences = detect_silence(str(wav), settings["noise_db"], settings["min_pause"])
+        from .silence import effective_noise_db
+        noise_db, speech_level = effective_noise_db(str(wav), settings["noise_db"])
+        if noise_db < settings["noise_db"] - 0.5:
+            log(f"这段录音偏轻（说话电平 {speech_level:.0f}dB），静音阈值自动从 {settings['noise_db']}dB 调到 {noise_db:.0f}dB，避免把人声当静音剪掉")
+        silences = detect_silence(str(wav), noise_db, settings["min_pause"])
         plan = plan_cuts(silences, dur, settings["min_pause"], settings["keep_pad"])
+        if plan.total_after < dur * 0.35 and dur > 10:
+            log(f"⚠ 跳剪会去掉 {dur - plan.total_after:.0f}s（{(dur - plan.total_after) / dur:.0%}），"
+                f"已改为只剪超过 1.5s 的长停顿，防止误删")
+            long_sil = [(s, e) for s, e in silences if e - s >= 1.5]
+            plan = plan_cuts(long_sil, dur, 1.5, settings["keep_pad"])
     else:
         plan = CutPlan(keeps=[(0.0, dur)], cuts=[], total_before=dur, total_after=dur)
     cut_total = dur - plan.total_after
@@ -314,10 +415,12 @@ def run_pipeline(video: str, images: list[str], settings: dict, work_dir: Path,
     # 5. 字幕与关键词
     progress("生成字幕", 0.41)
     # 画布尺寸（先算，字幕每行字数取决于可用宽度）
-    vertical = settings["canvas_mode"] == "vertical"
+    canvas_mode = settings.get("canvas_mode", "keep")
+    if canvas_mode not in ("keep", "vertical", "landscape"):
+        canvas_mode = "keep"
     tier = settings.get("resolution", "1080p")
     src_w, src_h = info["width"], info["height"]
-    out_w, out_h = target_dimensions(src_w, src_h, vertical, tier)
+    out_w, out_h = target_dimensions(src_w, src_h, canvas_mode, tier)
     if (out_w, out_h) != (src_w, src_h):
         log(f"输出分辨率：{out_w}x{out_h}（{tier}，源 {src_w}x{src_h}）")
     font_px = max(24, round(settings["font_size"] * min(out_w, out_h) / 1080))
@@ -439,8 +542,10 @@ def run_pipeline(video: str, images: list[str], settings: dict, work_dir: Path,
             log("风险词检测通过，未发现本地词库中的词")
 
     # 7. 字幕文件
-    if vertical and src_w >= src_h:
-        log("横屏视频 → 竖屏 9:16（模糊背景）")
+    if canvas_mode == "vertical" and src_w >= src_h:
+        log("横屏视频 → 竖屏 9:16（上下模糊背景，主体完整）")
+    elif canvas_mode == "landscape" and src_h > src_w:
+        log("竖屏视频 → 横屏 16:9（左右模糊背景，主体完整）")
 
     ass_path = work_dir / "subs.ass"
     srt_path = work_dir / "subs.srt"
@@ -496,7 +601,7 @@ def run_pipeline(video: str, images: list[str], settings: dict, work_dir: Path,
 
     # 8. 单次渲染
     fps = max(24, min(60, round(info["fps"])))
-    f, vlabel = build_filter_graph(plan.keeps, placements, out_w, out_h, fps, vertical, src_w, src_h,
+    f, vlabel = build_filter_graph(plan.keeps, placements, out_w, out_h, fps, canvas_mode, src_w, src_h,
                                    settings["image_mode"], settings["enable_loudnorm"],
                                    ass_arg if ass_text else None, len(placements),
                                    audio={
@@ -548,10 +653,21 @@ def run_pipeline(video: str, images: list[str], settings: dict, work_dir: Path,
                 break
         if cover_time is None:
             cover_time = min(1.0, plan.total_after / 2)
-    # 从原片取封面帧（避免带上已烧录的字幕）
-    frame = cover_mod.extract_frame(Path(video), plan.unmap(cover_time), work_dir / "frame.jpg")
+    # 从原片取封面帧（避免带上已烧录的字幕）。
+    # 多段混剪时成片画布是统一后的（横竖混排会带模糊边），封面改从对应的那一段原始素材取帧，
+    # 主体才够大；时间换算：成片时间 → 变速前（合并时间轴）→ 落在第几段、段内时间。
+    src_t = plan.unmap(cover_time) * speed
+    cover_src, cover_src_t = Path(paths[0]), src_t
+    if len(paths) > 1:
+        acc = 0.0
+        for p in paths:
+            seg_dur = probe(p)["duration"]
+            if src_t < acc + seg_dur or p == paths[-1]:
+                cover_src, cover_src_t = Path(p), max(0.0, src_t - acc)
+                break
+            acc += seg_dur
+    frame = cover_mod.extract_frame(cover_src, cover_src_t, work_dir / "frame.jpg")
     cover_kw = list(dict.fromkeys(extra + keywords))
-    cover_path = out_dir / "封面.jpg"
     cover_subtitle = settings["cover_subtitle"]
     if settings.get("enable_sensitive_check", True):
         title, cover_subtitle, cover_hits = mask_cover_text(
@@ -559,15 +675,20 @@ def run_pipeline(video: str, images: list[str], settings: dict, work_dir: Path,
         )
         if cover_hits:
             log("封面文字检测到风险词，已打 *")
-    cover_mod.make_cover(frame, cover_path, title, cover_subtitle, cover_kw,
-                         vertical=out_h > out_w, out_w=out_w, out_h=out_h)
+    # 同时出竖屏、横屏两张封面；比例不一致时用模糊背景垫底，主体完整不裁切
+    cover_path = out_dir / "封面.jpg"
+    cover_v = out_dir / "封面_竖屏.jpg"
+    cover_h = out_dir / "封面_横屏.jpg"
+    cover_mod.make_cover(frame, cover_v, title, cover_subtitle, cover_kw, vertical=True)
+    cover_mod.make_cover(frame, cover_h, title, cover_subtitle, cover_kw, vertical=False)
+    shutil.copy2(cover_h if canvas_mode == "landscape" else cover_v, cover_path)
 
     # 10. 收尾
     shutil.copy2(srt_path, out_dir / "字幕.srt")
     if ass_text:
         shutil.copy2(ass_path, out_dir / "字幕.ass")
     report = {
-        "video": video, "images": images, "settings": settings,
+        "video": video, "videos": paths, "images": images, "settings": settings,
         "source": info, "encoder": encoder,
         "cuts": [{"start": round(s, 2), "end": round(e, 2)} for s, e in plan.cuts],
         "duration_before": round(dur, 2), "duration_after": round(plan.total_after, 2),
@@ -595,7 +716,8 @@ def run_pipeline(video: str, images: list[str], settings: dict, work_dir: Path,
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     wav.unlink(missing_ok=True)
     progress("完成", 1.0)
-    return JobResult(output_dir=out_dir, video=final_path, cover=cover_path, srt=out_dir / "字幕.srt",
+    return JobResult(output_dir=out_dir, video=final_path, cover=cover_path,
+                     cover_vertical=cover_v, cover_horizontal=cover_h, srt=out_dir / "字幕.srt",
                      ass=(out_dir / "字幕.ass") if ass_text else None, report=report_path,
                      sensitive_hits=hits_to_dict(sensitive_hits), topics=topics,
                      topic_source=topic_source, topic_line=publish_topic_line,
