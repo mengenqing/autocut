@@ -19,7 +19,7 @@
 <table>
   <tr>
     <td align="center"><img src="docs/result-video.jpg" width="360"><br><sub>成片与封面：字幕关键词黄色高亮，封面标题黄字黑边</sub></td>
-    <td align="center"><img src="docs/result-panel.png" width="640"><br><sub>参数页签与运行日志：每处剪点、配图落点、识别模型都有记录</sub></td>
+    <td align="center"><img src="docs/result-panel.png" width="640"><br><sub>「画面声音」页签：配图方式、画面比例、导出分辨率、变速滑块、响度与静音阈值都在这里调</sub></td>
   </tr>
 </table>
 
@@ -130,6 +130,10 @@
 ## 发布：按平台生成封面与文案（抖音 / 视频号 / 小红书 / B站）
 
 「发布」页签把发布要填的东西放在一起：风险词检测、封面、文案技能文件、各平台文案与话题。
+
+<p align="center">
+  <img src="docs/publish-panel.png" alt="发布页签：风险词词库、封面标题副标题、平台勾选与横竖比例、话题数量" width="820">
+</p>
 
 使用步骤：
 

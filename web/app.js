@@ -250,7 +250,7 @@ function activateSettingsTab(tabName) {
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => activateSettingsTab(btn.dataset.tab));
 });
-const savedTab = localStorage.getItem("autocut_settings_tab");
+const savedTab = location.hash.slice(1) || localStorage.getItem("autocut_settings_tab");
 if (savedTab && document.getElementById(`panel-${savedTab}`)) {
   activateSettingsTab(savedTab);
 } else {
@@ -897,9 +897,9 @@ $("llmTest").addEventListener("click", async (e) => {
 (async () => {
   const st = await api("/api/state");
   sensitiveFilePath = st.sensitive_file || "";
-  $("sensitiveFileText").textContent = sensitiveFilePath;
+  $("sensitiveFileText").textContent = sensitiveFilePath.split(/[\\/]/).pop();
   skillFilePath = st.copy_skill_file || "";
-  $("skillFileText").textContent = skillFilePath;
+  $("skillFileText").textContent = skillFilePath.split(/[\\/]/).pop();
   loadSettings(st);
   syncAsrModelVisibility();
   loadLlm();
