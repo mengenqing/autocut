@@ -18,7 +18,7 @@
 
 <table>
   <tr>
-    <td align="center"><img src="docs/result-video.jpg" width="360"><br><sub>成片与封面：字幕关键词黄色高亮，封面标题黄字黑边</sub></td>
+    <td align="center"><img src="docs/subtitle-panel.png" width="360"><br><sub>「字幕」页签：字体字号、关键词高亮、语气词处理、字幕位置与放大都在这里调</sub></td>
     <td align="center"><img src="docs/result-panel.png" width="640"><br><sub>「画面声音」页签：配图方式、画面比例、导出分辨率、变速滑块、响度与静音阈值都在这里调</sub></td>
   </tr>
 </table>
