@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from . import copygen
 from . import cover as cover_mod
 from . import llm
 from . import style as style_mod
@@ -42,6 +43,9 @@ class JobResult:
     report: Path
     cover_vertical: Path | None = None
     cover_horizontal: Path | None = None
+    cover_title: str = ""
+    cover_subtitle: str = ""
+    platform_covers: dict = field(default_factory=dict)
     summary: dict = field(default_factory=dict)
     sensitive_hits: list[dict] = field(default_factory=list)
     topics: list[str] = field(default_factory=list)
@@ -634,6 +638,18 @@ def run_pipeline(video: str, images: list[str], settings: dict, work_dir: Path,
     # 9. 封面
     progress("生成封面", 0.96)
     title = settings["cover_title"].strip()
+    cover_subtitle = settings["cover_subtitle"]
+    # 封面标题留空时，按「文案技能」文件让大模型写封面文案；失败回退本地金句规则
+    if not title and settings.get("enable_llm", True) and llm.is_configured():
+        try:
+            cc = copygen.generate_cover_copy(tr.text, settings.get("video_topic", ""), keywords)
+            if cc.get("title"):
+                title = cc["title"]
+                if not cover_subtitle.strip():
+                    cover_subtitle = cc.get("subtitle", "")
+                log("封面文案由大模型按「文案技能」生成")
+        except Exception:
+            pass
     if not title:
         ranked = sorted(cues, key=lambda c: (-len(c.hl), cues.index(c)))
         title = next((c.plain for c in ranked if 6 <= len(c.plain) <= 18), cues[0].plain)
@@ -667,21 +683,31 @@ def run_pipeline(video: str, images: list[str], settings: dict, work_dir: Path,
                 break
             acc += seg_dur
     frame = cover_mod.extract_frame(cover_src, cover_src_t, work_dir / "frame.jpg")
+    # 底图存进成片文件夹：之后在发布页签改标题重新生成封面时，不用重跑剪辑
+    shutil.copy2(frame, out_dir / "封面底图.jpg")
     cover_kw = list(dict.fromkeys(extra + keywords))
-    cover_subtitle = settings["cover_subtitle"]
     if settings.get("enable_sensitive_check", True):
         title, cover_subtitle, cover_hits = mask_cover_text(
             title, cover_subtitle, sensitive_rules,
         )
         if cover_hits:
             log("封面文字检测到风险词，已打 *")
-    # 同时出竖屏、横屏两张封面；比例不一致时用模糊背景垫底，主体完整不裁切
+    # 同时出竖屏、横屏两张通用封面；比例不一致时用模糊背景垫底，主体完整不裁切。
+    # 封面横竖与视频画布比例（canvas_mode）是两个概念：封面永远横竖各一张，
+    # 封面.jpg 固定指向竖屏版（口播主发布形态），不随画布比例变化。
     cover_path = out_dir / "封面.jpg"
     cover_v = out_dir / "封面_竖屏.jpg"
     cover_h = out_dir / "封面_横屏.jpg"
     cover_mod.make_cover(frame, cover_v, title, cover_subtitle, cover_kw, vertical=True)
     cover_mod.make_cover(frame, cover_h, title, cover_subtitle, cover_kw, vertical=False)
-    shutil.copy2(cover_h if canvas_mode == "landscape" else cover_v, cover_path)
+    shutil.copy2(cover_v, cover_path)
+    # 勾选了哪个平台，就再出该平台发布页要的横、竖两张封面（比例按平台规格，与画布无关）
+    pub_codes = [c for c in (settings.get("publish_platforms") or []) if c in copygen.PLATFORM_CODES]
+    platform_covers = copygen.render_platform_covers(
+        frame, out_dir, title, cover_subtitle, cover_kw, pub_codes, cover_v, cover_h)
+    if platform_covers:
+        names = "、".join(m["name"] for m in copygen.PLATFORMS if m["code"] in platform_covers)
+        log(f"已按勾选平台生成横竖封面：{names}")
 
     # 10. 收尾
     shutil.copy2(srt_path, out_dir / "字幕.srt")
@@ -711,14 +737,19 @@ def run_pipeline(video: str, images: list[str], settings: dict, work_dir: Path,
             "bilingual": bilingual, "en_size": int(settings.get("bilingual_font_size", 40)),
         },
         "cover_time": round(cover_time, 2), "elapsed_sec": round(time.time() - t0, 1),
+        "cover_title": title, "cover_subtitle": cover_subtitle,
+        "platform_covers": platform_covers,
     }
     report_path = out_dir / "剪辑报告.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     wav.unlink(missing_ok=True)
     progress("完成", 1.0)
     return JobResult(output_dir=out_dir, video=final_path, cover=cover_path,
-                     cover_vertical=cover_v, cover_horizontal=cover_h, srt=out_dir / "字幕.srt",
+                     cover_vertical=cover_v, cover_horizontal=cover_h,
+                     cover_title=title, cover_subtitle=cover_subtitle,
+                     srt=out_dir / "字幕.srt",
                      ass=(out_dir / "字幕.ass") if ass_text else None, report=report_path,
+                     platform_covers=platform_covers,
                      sensitive_hits=hits_to_dict(sensitive_hits), topics=topics,
                      topic_source=topic_source, topic_line=publish_topic_line,
                      bgm=(bgm_meta or None),

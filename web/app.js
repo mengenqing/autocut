@@ -28,8 +28,8 @@ state.repeat = {};   // 单张图片的展示策略覆盖：{path: "every"|"firs
 state.fonts = [];
 state.presets = {};
 
-const SETTINGS_VERSION = 7;
-const PARAM_KEYS = FIELDS.concat(Object.keys(CHECKS));
+const SETTINGS_VERSION = 10;
+const PARAM_KEYS = FIELDS.concat(Object.keys(CHECKS), ["publish_platforms"]);
 
 function updateSettingsStatus() {
   const el = $("settingsStatus");
@@ -76,6 +76,7 @@ function applyPreset(key) {
   for (const k of FIELDS) if (s[k] !== undefined && $(k)) $(k).value = s[k];
   for (const k of Object.keys(CHECKS)) if (s[k] !== undefined) $(CHECKS[k]).checked = !!s[k];
   for (const k of ["subtitle_position", "highlight_scale"]) if ($(k + "_val")) $(k + "_val").textContent = $(k).value + "%";
+  syncSpeedLabel();
   syncDbLabels();
   collectSettings();
   document.querySelectorAll(".preset-btn").forEach((b) => b.classList.remove("active"));
@@ -90,6 +91,10 @@ $("presetClassic").addEventListener("click", () => applyPreset("classic"));
 function loadSettings(st) {
   state.serverStartedAt = st.server_started_at || 0;
   state.defaults = { ...st.settings };
+  // 变速是 0.1 一档的滑块：把历史默认值（如 1.25）规整到最近档位，避免"显示 1.3 实际按 1.25 跑"
+  if (state.defaults.playback_speed !== undefined) {
+    state.defaults.playback_speed = Math.round((Number(state.defaults.playback_speed) || 1) * 10) / 10;
+  }
   let cached = {};
   const cachedStarted = Number(localStorage.getItem("autocut_settings_started") || 0);
   const cacheOk = Number(localStorage.getItem("autocut_settings_v")) === SETTINGS_VERSION
@@ -106,12 +111,19 @@ function loadSettings(st) {
   state.settings = { ...state.defaults, ...cached };
   state.fonts = st.fonts || state.fonts;
   state.presets = st.style_presets || state.presets;
+  state.platforms = st.platforms || state.platforms || [];
   fillFontSelect(state.fonts);
   for (const k of FIELDS) if (state.settings[k] !== undefined && $(k)) $(k).value = state.settings[k];
+  // 滑块会吸附到 0.1 档位，把吸附后的真实值同步回设置，保证界面显示与实际执行一致
+  if ($("playback_speed")) {
+    state.settings.playback_speed = Math.round((parseFloat($("playback_speed").value) || 1) * 10) / 10;
+  }
   for (const k of Object.keys(CHECKS)) if (state.settings[k] !== undefined) $(CHECKS[k]).checked = !!state.settings[k];
   for (const k of ["subtitle_position", "highlight_scale"]) if ($(k + "_val")) $(k + "_val").textContent = $(k).value + "%";
+  syncSpeedLabel();
   syncDbLabels();
   renderBgmPicked();
+  renderPubPlatforms();
   document.querySelectorAll(".preset-btn").forEach((b) => b.classList.remove("active"));
   if (state.settings.subtitle_style === "netfeel" && $("presetNetfeel")) $("presetNetfeel").classList.add("active");
   if (state.settings.subtitle_style !== "netfeel" && $("presetClassic")) $("presetClassic").classList.add("active");
@@ -122,6 +134,7 @@ const NUMERIC = ["noise_db", "min_pause", "keep_pad", "image_duration", "image_m
   "voice_volume_db", "bgm_volume_db", "bgm_fade", "bgm_start",
   "font_size", "subtitle_outline", "bilingual_font_size", "jump_zoom", "subtitle_spacing"];
 for (const k of ["subtitle_position", "highlight_scale"]) $(k).addEventListener("input", () => { $(k + "_val").textContent = $(k).value + "%"; collectSettings(); });
+$("playback_speed").addEventListener("input", () => { syncSpeedLabel(); collectSettings(); });
 for (const k of ["voice_volume_db", "bgm_volume_db"]) {
   $(k).addEventListener("input", () => { syncDbLabels(); collectSettings(); });
 }
@@ -131,10 +144,23 @@ function syncDbLabels() {
   $("voice_volume_db_val").textContent = (v > 0 ? "+" : "") + v.toFixed(1) + " dB";
   $("bgm_volume_db_val").textContent = (m > 0 ? "+" : "") + m.toFixed(1) + " dB";
 }
+function syncSpeedLabel() {
+  const el = $("playback_speed"), lab = $("playback_speed_val");
+  if (!el || !lab) return;
+  const v = Math.min(3, Math.max(0.1, parseFloat(el.value) || 1));
+  lab.textContent = v.toFixed(1) + "x";
+}
+
 function collectSettings() {
   const s = { ...state.settings };
-  for (const k of FIELDS) if ($(k)) s[k] = NUMERIC.includes(k) ? parseFloat($(k).value) || 0 : $(k).value;
+  for (const k of FIELDS) if ($(k)) {
+    if (!NUMERIC.includes(k)) { s[k] = $(k).value; continue; }
+    let v = parseFloat($(k).value) || 0;
+    if (k === "playback_speed") v = Math.round(v * 10) / 10;   // 滑块浮点累积误差收敛到 0.1
+    s[k] = v;
+  }
   for (const k of Object.keys(CHECKS)) s[k] = $(CHECKS[k]).checked;
+  s.publish_platforms = pubSelected();
   s.image_repeat_overrides = state.repeat;
   s.enable_images = state.images.length > 0;
   s.enable_jumpcut = true;
@@ -233,7 +259,6 @@ if (savedTab && document.getElementById(`panel-${savedTab}`)) {
 
 // ---------- 发布辅助 ----------
 let sensitiveFilePath = "";
-window.__topicLine = "";
 function renderPublishResult(r) {
   const hits = r.sensitive_hits || [];
   $("sensitiveResult").replaceChildren();
@@ -250,33 +275,213 @@ function renderPublishResult(r) {
       $("sensitiveResult").appendChild(row);
     });
   }
-
-  const topics = r.topics || [];
-  window.__topicLine = r.topic_line || topics.map((t) => `#${t}`).join(" ");
-  $("topicResult").replaceChildren();
-  const source = document.createElement("div");
-  source.className = "muted small";
-  source.textContent = r.topic_source === "llm" ? "大模型根据内容生成" : "本地规则根据内容生成";
-  $("topicResult").appendChild(source);
-  topics.forEach((topic) => {
-    const chip = document.createElement("span");
-    chip.className = "topic-chip";
-    chip.textContent = `#${topic}`;
-    $("topicResult").appendChild(chip);
-  });
 }
 $("openSensitiveFile").addEventListener("click", async () => {
   if (!sensitiveFilePath) return;
   try { await api("/api/open", { path: sensitiveFilePath }); }
   catch (err) { alert("打开词库失败：" + err.message); }
 });
-$("copyTopics").addEventListener("click", async () => {
-  if (!window.__topicLine) return alert("还没有可复制的话题");
+let skillFilePath = "";
+$("openSkillFile").addEventListener("click", async () => {
+  if (!skillFilePath) return;
+  try { await api("/api/open", { path: skillFilePath }); }
+  catch (err) { alert("打开技能文件失败：" + err.message); }
+});
+
+// ---------- 各平台发布文案（剪辑前勾选，剪完自动生成） ----------
+const pub = { dir: "", items: {}, platforms: [], assets: {} };
+
+function pubSelected() {
+  const box = $("pubPlatforms");
+  const boxes = box ? [...box.querySelectorAll("input[type=checkbox]")] : [];
+  if (!boxes.length) return state.settings.publish_platforms || ["dy"];
+  return boxes.filter((x) => x.checked).map((x) => x.dataset.code);
+}
+
+function renderPubPlatforms() {
+  const box = $("pubPlatforms");
+  if (!box) return;
+  box.replaceChildren();
+  const selected = state.settings.publish_platforms || ["dy"];
+  (state.platforms || []).forEach((p) => {
+    const row = document.createElement("label");
+    row.className = "pub-platform-row";
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = selected.includes(p.code); cb.dataset.code = p.code;
+    cb.addEventListener("change", collectSettings);
+    const name = document.createElement("span");
+    name.textContent = p.name; name.title = p.note;
+    const ratio = document.createElement("span");
+    ratio.className = "muted small pub-ratio";
+    const cv = p.covers || {};
+    ratio.textContent = [cv.vertical && cv.vertical.label, cv.horizontal && cv.horizontal.label]
+      .filter(Boolean).join(" + ").replace(/竖屏 /g, "竖").replace(/横屏 /g, "横");
+    row.append(cb, name, ratio);
+    box.appendChild(row);
+  });
+}
+
+function setPubDir(dir) {
+  pub.dir = dir || "";
+  $("pubDirText").textContent = pub.dir
+    ? ("成片文件夹：" + pub.dir)
+    : "完成一次剪辑后自动带入成片并按勾选平台生成文案；也可手动选输出文件夹。";
+}
+
+function pubCard(p) {
+  const item = pub.items[p.code] || {};
+  const card = document.createElement("div");
+  card.className = "pub-card";
+  card.dataset.code = p.code;
+  const head = document.createElement("div");
+  head.className = "pub-card-head";
+  head.innerHTML = `<b>${p.name}</b><span class="muted small">${p.note}</span>`;
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button"; copyBtn.className = "ghost small"; copyBtn.textContent = "复制整段";
+  copyBtn.addEventListener("click", async () => {
+    const get = (f) => (card.querySelector(`[data-field=${f}]`) || {}).value || "";
+    const tags = get("tags").split(/[\s,，]+/).filter(Boolean).map((t) => "#" + t.replace(/^#+/, "")).join(" ");
+    const text = [get("title"), get("description"), tags].filter(Boolean).join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      copyBtn.textContent = "已复制";
+      setTimeout(() => { copyBtn.textContent = "复制整段"; }, 1200);
+    } catch (err) { alert("复制失败：" + err.message); }
+  });
+  head.appendChild(copyBtn);
+  card.appendChild(head);
+
+  const coverPair = (pub.assets.covers || {})[p.code] || {};
+  if (coverPair.vertical || coverPair.horizontal) {
+    const grid = document.createElement("div");
+    grid.className = "pub-covers";
+    for (const orient of ["vertical", "horizontal"]) {
+      const coverPath = coverPair[orient];
+      if (!coverPath) continue;
+      const spec = (p.covers || {})[orient] || {};
+      const fig = document.createElement("a");
+      const coverUrl = mediaUrl(coverPath) + "&t=" + Date.now();   // 重新生成后文件名不变，防浏览器缓存旧图
+      fig.className = "pub-cover"; fig.href = coverUrl; fig.target = "_blank";
+      fig.title = "点击查看大图";
+      const img = document.createElement("img");
+      img.src = coverUrl; img.alt = p.name + (spec.label || "");
+      const cap = document.createElement("span");
+      cap.className = "muted small";
+      cap.textContent = spec.label || (orient === "vertical" ? "竖屏" : "横屏");
+      fig.append(img, cap);
+      grid.appendChild(fig);
+    }
+    card.appendChild(grid);
+  }
+
+  const titleLabel = document.createElement("label");
+  const counter = document.createElement("span");
+  counter.className = "muted small pub-count";
+  const title = document.createElement("input");
+  title.value = item.title || ""; title.maxLength = p.title_max; title.dataset.field = "title";
+  const syncCount = () => { counter.textContent = `${title.value.length}/${p.title_max}`; };
+  title.addEventListener("input", syncCount);
+  titleLabel.append("标题 ", counter, title);
+  card.appendChild(titleLabel);
+  syncCount();
+
+  if (p.short_title) {
+    const sl = document.createElement("label");
+    sl.textContent = "短标题（6~16字）";
+    const si = document.createElement("input");
+    si.value = item.shortTitle || ""; si.maxLength = 16; si.dataset.field = "shortTitle";
+    sl.appendChild(si);
+    card.appendChild(sl);
+  }
+  const dl = document.createElement("label");
+  dl.textContent = "简介";
+  const ta = document.createElement("textarea");
+  ta.rows = 3; ta.value = item.description || ""; ta.dataset.field = "description";
+  dl.appendChild(ta);
+  card.appendChild(dl);
+
+  const tl = document.createElement("label");
+  tl.textContent = "话题（空格分隔，带#）";
+  const ti = document.createElement("input");
+  ti.value = (item.tags || []).map((t) => "#" + String(t).replace(/^#+/, "")).join(" "); ti.dataset.field = "tags";
+  tl.appendChild(ti);
+  card.appendChild(tl);
+  return card;
+}
+
+function renderPubCopy(payload) {
+  pub.items = payload.items || {};
+  pub.platforms = payload.platforms || state.platforms || [];
+  pub.assets = payload.assets || {};
+  const box = $("pubCards");
+  box.replaceChildren();
+  const info = document.createElement("div");
+  info.className = "muted small";
+  info.style.margin = "8px 0";
+  const hits = payload.sensitive_hits || [];
+  const srcText = payload.source === "llm" ? "文案由大模型按平台调性生成"
+    : payload.source === "manual" ? "已保存的手改文案"
+    : "未配置大模型，文案取自封面标题与字幕";
+  info.textContent = srcText + (hits.length
+    ? `；违禁词命中 ${hits.length} 处已打*：` + hits.map((h) => h.word).join("、")
+    : "；违禁词零命中");
+  box.appendChild(info);
+  pub.platforms.forEach((p) => { if (pub.items[p.code]) box.appendChild(pubCard(p)); });
+  $("pubSaveRow").classList.remove("hidden");
+}
+
+function collectPubItems() {
+  const items = {};
+  document.querySelectorAll(".pub-card").forEach((card) => {
+    const item = {};
+    card.querySelectorAll("[data-field]").forEach((el) => {
+      item[el.dataset.field] = el.dataset.field === "tags"
+        ? el.value.split(/[\s,，]+/).map((t) => t.replace(/^#+/, "")).filter(Boolean)
+        : el.value.trim();
+    });
+    if (item.title) items[card.dataset.code] = item;
+  });
+  return items;
+}
+
+$("pubPickDir").addEventListener("click", async () => {
   try {
-    await navigator.clipboard.writeText(window.__topicLine);
-    $("copyTopics").textContent = "已复制";
-    setTimeout(() => { $("copyTopics").textContent = "复制话题"; }, 1200);
-  } catch (err) { alert("复制失败：" + err.message); }
+    const r = await api("/api/pick", { kind: "folder" });
+    if (!r.paths || !r.paths[0]) return;
+    setPubDir(r.paths[0]);
+    const saved = await api("/api/copygen/load", { dir: pub.dir });
+    if (saved.found) renderPubCopy(saved.payload);
+    else { $("pubCards").replaceChildren(); $("pubSaveRow").classList.add("hidden"); }
+  } catch (err) { alert("选择失败：" + err.message); }
+});
+
+$("pubGenerate").addEventListener("click", async () => {
+  if (!pub.dir) return alert("先完成一次剪辑，或点「选成片文件夹」");
+  const codes = pubSelected();
+  if (!codes.length) return alert("先勾选至少一个平台");
+  const btn = $("pubGenerate"); btn.disabled = true; btn.textContent = "生成中…";
+  try {
+    // 把输入框里的当前封面标题/副标题传给后端：封面按它重渲染，各平台标题与封面一致
+    const r = await api("/api/copygen/generate", {
+      dir: pub.dir, codes,
+      title: $("cover_title").value.trim(), subtitle: $("cover_subtitle").value.trim(),
+    });
+    renderPubCopy(r);
+    let filled = false;
+    if (r.cover_title && !$("cover_title").value.trim()) { $("cover_title").value = r.cover_title; filled = true; }
+    if (r.cover_subtitle && !$("cover_subtitle").value.trim()) { $("cover_subtitle").value = r.cover_subtitle; filled = true; }
+    if (filled) collectSettings();
+  } catch (err) { alert("文案生成失败：" + err.message); }
+  finally { btn.disabled = false; btn.textContent = "✨ 生成 / 重新生成"; }
+});
+
+$("pubSave").addEventListener("click", async () => {
+  const items = collectPubItems();
+  if (!Object.keys(items).length) return alert("没有可保存的文案");
+  try {
+    const r = await api("/api/copygen/save", { dir: pub.dir, items });
+    $("pubSaveStatus").textContent = "已保存到 发布文案.json · " + r.time;
+  } catch (err) { alert("保存失败：" + err.message); }
 });
 
 // ---------- 背景音乐 ----------
@@ -638,10 +843,15 @@ function renderResult(j) {
     <div class="stat">跳剪<b>${s.cuts} 处</b></div><div class="stat">配图<b>${s.images} 张</b></div>
     <div class="stat">字幕<b>${s.cues} 条</b></div><div class="stat">耗时<b>${s.elapsed}s</b></div>`
     + (r.bgm ? `<div class="stat">配乐<b>${r.bgm.name}</b></div><div class="stat">音乐音量<b>${r.bgm.music_volume_db} dB</b></div>` : "");
-  $("outVideo").src = mediaUrl(r.video); $("outCover").src = mediaUrl(r.cover_vertical || r.cover);
-  const ch = $("outCoverH");
-  if (ch) { ch.src = mediaUrl(r.cover_horizontal || r.cover); }
+  $("outVideo").src = mediaUrl(r.video);
+  // 剪辑前没填封面标题/副标题：把本次实际用在封面上的文案回填到输入框；已填的不覆盖
+  let filled = false;
+  if (r.cover_title && !$("cover_title").value.trim()) { $("cover_title").value = r.cover_title; filled = true; }
+  if (r.cover_subtitle && !$("cover_subtitle").value.trim()) { $("cover_subtitle").value = r.cover_subtitle; filled = true; }
+  if (filled) collectSettings();
   renderPublishResult(r);
+  setPubDir(r.dir);
+  if (r.platform_copy) renderPubCopy(r.platform_copy);
   $("openFolder").onclick = (e) => { e.preventDefault(); api("/api/open", { path: r.dir }); };
   $("outFiles").textContent = r.video.split(/[\\/]/).pop();
   $("resultCard").classList.remove("hidden");
@@ -688,6 +898,8 @@ $("llmTest").addEventListener("click", async (e) => {
   const st = await api("/api/state");
   sensitiveFilePath = st.sensitive_file || "";
   $("sensitiveFileText").textContent = sensitiveFilePath;
+  skillFilePath = st.copy_skill_file || "";
+  $("skillFileText").textContent = skillFilePath;
   loadSettings(st);
   syncAsrModelVisibility();
   loadLlm();

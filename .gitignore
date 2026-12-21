@@ -20,6 +20,9 @@ work/
 uploads/
 output/
 
+# 本机数据归档（含个人账号历史数据，不入库）
+archive/
+
 # 背景音乐：示例曲目不随仓库分发，请自备有权使用的音乐
 music/*.mp3
 music/*.wav

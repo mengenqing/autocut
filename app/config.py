@@ -69,7 +69,7 @@ BUILTIN_SETTINGS = {
     "video_topic": "",            # 视频主题 / 专有名词，帮助识别与纠错
     # 画面与声音
     "canvas_mode": "keep",        # keep | vertical | landscape
-    "playback_speed": 1.0,        # 0.75 | 1.0 | 1.25 | 1.5 | 2.0，先变速再剪辑识别
+    "playback_speed": 1.0,        # 0.1~3.0，滑块 0.1 一档；先变速再剪辑识别
     "jump_zoom": 0.0,             # 跳剪处交替放大的百分比（网感模板常见的“推一下”），0=关闭
     "resolution": "1080p",        # 1080p | 2k | 4k（按长边/竖屏短边档位缩放）
     "enable_loudnorm": True,
@@ -94,6 +94,8 @@ BUILTIN_SETTINGS = {
     "enable_sensitive_check": True,
     "enable_topic_recommend": True,
     "topic_count": 8,
+    # 发布文案（剪辑前勾选平台，剪辑完成后自动生成各平台标题/简介/话题）
+    "publish_platforms": ["dy"],
 }
 
 

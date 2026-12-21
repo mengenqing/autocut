@@ -216,15 +216,32 @@ def extract_audio_16k(src: str, dst: Path, cancel: CancelToken) -> None:
     run_ffmpeg(["-i", src, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(dst)], cancel=cancel)
 
 
-def change_speed(src: str, speed: float, dst: Path, cancel: CancelToken) -> None:
-    """音视频整体变速（视频 setpts、音频 atempo），输出中间文件。speed>1 加速、<1 减速。
+def _atempo_chain(speed: float) -> str:
+    """把任意总倍速拆成多级 atempo，每级落在 0.5~2.0 的稳定区间。
 
-    后续静音检测/识别/跳剪全部基于该文件，时间轴天然对齐；0.75~2.0 在单次 atempo（0.5~100）范围内。
+    单级 atempo 只在 0.5~100 有效，0.1x 这种慢放必须链式叠加（0.5 × 0.5 × 0.4）。
+    """
+    parts: list[str] = []
+    s = speed
+    while s < 0.5:
+        parts.append("atempo=0.5")
+        s /= 0.5
+    while s > 2.0:
+        parts.append("atempo=2.0")
+        s /= 2.0
+    parts.append(f"atempo={s:.4f}")
+    return ",".join(parts)
+
+
+def change_speed(src: str, speed: float, dst: Path, cancel: CancelToken) -> None:
+    """音视频整体变速（视频 setpts、音频 atempo 链），输出中间文件。speed>1 加速、<1 减速。
+
+    后续静音检测/识别/跳剪全部基于该文件，时间轴天然对齐；支持 0.1x~3.0x 任意一倍速。
     """
     run_ffmpeg([
         "-i", src,
         "-filter_complex",
-        f"[0:v]setpts=PTS/{speed:.4f}[v];[0:a]atempo={speed:.4f}[a]",
+        f"[0:v]setpts=PTS/{speed:.4f}[v];[0:a]{_atempo_chain(speed)}[a]",
         "-map", "[v]", "-map", "[a]",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",

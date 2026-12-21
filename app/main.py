@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from . import copygen
 from . import llm
 from . import style as style_mod
 from .audiomix import render_preview
@@ -170,6 +171,8 @@ def _run_job(videos: list[str], images: list[str], settings: dict) -> None:
             "dir": str(res.output_dir), "video": str(res.video), "cover": str(res.cover),
             "cover_vertical": str(res.cover_vertical) if res.cover_vertical else None,
             "cover_horizontal": str(res.cover_horizontal) if res.cover_horizontal else None,
+            "cover_title": res.cover_title, "cover_subtitle": res.cover_subtitle,
+            "platform_covers": res.platform_covers,
             "srt": str(res.srt) if res.srt else None, "ass": str(res.ass) if res.ass else None,
             "summary": res.summary, "sensitive_hits": res.sensitive_hits,
             "topics": res.topics, "topic_source": res.topic_source,
@@ -178,6 +181,12 @@ def _run_job(videos: list[str], images: list[str], settings: dict) -> None:
         }
         job.status = "done"
         log("✅ 全部完成")
+        try:
+            copy = copygen.auto_after_cut(str(res.output_dir), settings, log)
+            if copy:
+                job.result["platform_copy"] = copy
+        except Exception as e:  # noqa
+            log(f"平台文案未生成：{e}")
     except InterruptedError:
         job.status = "cancelled"
         job.stage = "已取消"
@@ -270,9 +279,11 @@ def state() -> dict:
         "default_settings_file": str(DEFAULT_SETTINGS_FILE),
         "server_started_at": SERVER_STARTED_AT,
         "sensitive_file": str(SENSITIVE_FILE),
+        "copy_skill_file": str(copygen.SKILL_FILE),
         "fonts": style_mod.list_fonts(),
         "style_presets": {k: {"label": v["label"], "note": v["note"], "settings": v["settings"]}
                           for k, v in style_mod.PRESETS.items()},
+        "platforms": copygen.PLATFORMS,
         "version": "1.1",
     }
 
@@ -481,6 +492,53 @@ def open_path(req: PathRequest) -> dict:
     else:
         subprocess.run(["explorer", "/select,", str(p)])
     return {"ok": True}
+
+
+# ---------- 按平台发布文案（剪辑前勾选，剪完自动生成） ----------
+class CopyGenerateRequest(BaseModel):
+    dir: str
+    codes: list[str] = []
+    title: str = ""
+    subtitle: str = ""
+
+
+@app.post("/api/copygen/generate")
+def copygen_generate(req: CopyGenerateRequest) -> dict:
+    try:
+        payload = copygen.generate_copy(req.dir, req.codes or None,
+                                        title=req.title, subtitle=req.subtitle)
+        copygen.save_copy(req.dir, payload)
+        return payload
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa
+        raise HTTPException(400, f"文案生成失败：{e}")
+
+
+class CopyLoadRequest(BaseModel):
+    dir: str
+
+
+@app.post("/api/copygen/load")
+def copygen_load(req: CopyLoadRequest) -> dict:
+    payload = copygen.load_copy(req.dir)
+    return {"found": bool(payload), "payload": payload}
+
+
+class CopySaveRequest(BaseModel):
+    dir: str
+    items: dict
+
+
+@app.post("/api/copygen/save")
+def copygen_save(req: CopySaveRequest) -> dict:
+    if not req.items:
+        raise HTTPException(400, "没有可保存的文案")
+    try:
+        record = copygen.save_copy(req.dir, {"items": req.items, "source": "manual"})
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "time": record["time"]}
 
 
 @app.get("/media")

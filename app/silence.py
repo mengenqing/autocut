@@ -9,6 +9,16 @@ from .ffmpeg_utils import CancelToken, FFmpegError, run_ffmpeg
 
 _sd_start = re.compile(r"silence_start:\s*([-\d.]+)")
 _sd_end = re.compile(r"silence_end:\s*([-\d.]+)")
+# astats 在整窗无声时输出 RMS_level=-inf，正则必须认 inf，否则只会匹配到孤零零的 "-"
+_rms = re.compile(r"RMS_level=(-?inf|-?\d+(?:\.\d+)?)", re.I)
+
+
+def _rms_value(token: str) -> float:
+    """把 astats 的数值文本转成浮点；-inf / inf / 异常值一律按“不是有效人声电平”处理。"""
+    try:
+        return float(token)
+    except ValueError:
+        return float("-inf") if token.lstrip().startswith("-") else float("inf")
 
 
 @dataclass
@@ -47,8 +57,7 @@ def speech_level_db(media: str) -> float:
                           "-f", "null", "-"], loglevel="info")
     except FFmpegError:
         return -20.0
-    vals = sorted(float(m.group(1)) for m in re.finditer(r"RMS_level=([-\d.]+)", err)
-                  if float(m.group(1)) > -90)
+    vals = sorted(v for v in (_rms_value(m.group(1)) for m in _rms.finditer(err)) if v > -90)
     if not vals:
         return -20.0
     return vals[int(len(vals) * 0.7)]

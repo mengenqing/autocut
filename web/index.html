@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AutoCut · 一键口播剪辑工作台</title>
-<link rel="stylesheet" href="style.css?v=20261220-covers2">
+<link rel="stylesheet" href="style.css?v=20261221-pub6">
 </head>
 <body>
 <header class="topbar">
@@ -52,10 +52,8 @@
     <div class="card hidden" id="resultCard">
       <div class="card-title">成品</div>
       <div class="stats" id="stats"></div>
-      <div class="result-grid">
-        <div><div class="muted small">成片</div><video id="outVideo" controls></video></div>
-        <div><div class="muted small">封面 · 竖屏</div><img id="outCover" alt="封面"></div>
-        <div><div class="muted small">封面 · 横屏</div><img id="outCoverH" alt="横屏封面"></div>
+      <div class="result-video">
+        <div class="muted small">成片</div><video id="outVideo" controls></video>
       </div>
       <div class="row-between">
         <a href="#" id="openFolder" class="link">打开输出文件夹</a>
@@ -71,7 +69,6 @@
         <button type="button" class="tab-btn active" data-tab="subtitle" role="tab">字幕</button>
         <button type="button" class="tab-btn" data-tab="media" role="tab">画面声音</button>
         <button type="button" class="tab-btn" data-tab="music" role="tab">配乐</button>
-        <button type="button" class="tab-btn" data-tab="cover" role="tab">封面</button>
         <button type="button" class="tab-btn" data-tab="publish" role="tab">发布</button>
         <button type="button" class="tab-btn" data-tab="llm" role="tab">大模型</button>
       </div>
@@ -164,7 +161,7 @@
           </datalist>
         </label>
       </div>
-      <div class="grid4">
+      <div class="grid3">
         <label>配图时长 s<input type="number" id="image_duration" step="0.5"></label>
         <label>配图最小间隔 s<input type="number" id="image_min_gap" step="1"></label>
         <label>识别模型
@@ -175,16 +172,14 @@
             <option value="large-v3">large-v3（最准，CPU 慢）</option>
           </select>
         </label>
-        <label>视频变速
-          <select id="playback_speed">
-            <option value="0.75">0.75x 慢放</option>
-            <option value="1" selected>1.0x 原速</option>
-            <option value="1.25">1.25x</option>
-            <option value="1.5">1.5x</option>
-            <option value="2">2.0x</option>
-          </select>
-        </label>
       </div>
+      <label>视频变速 <span class="muted">（拖动调整，0.1x 一档；先变速再静音分析/识别/跳剪/封面，字幕天然对齐）</span>
+        <div class="slider-row">
+          <input type="range" id="playback_speed" min="0.1" max="3" step="0.1">
+          <span id="playback_speed_val">1.0x</span>
+        </div>
+        <div class="speed-scale muted small"><span>0.1x 慢放</span><span>1.0x 原速</span><span>3.0x 快进</span></div>
+      </label>
       <label class="inline"><input type="checkbox" id="opt_loudnorm" checked> 人声响度统一（声音大小一致）</label>
       <div class="grid3">
         <label>静音阈值 dB<input type="number" id="noise_db" step="1"></label>
@@ -257,16 +252,8 @@
       <div class="muted small">成本参考：1 分钟口播约 0.001 元，10 分钟不到 0.02 元。</div>
     </div>
 
-    <div class="card settings-panel" id="panel-cover">
-      <div class="card-title">封面</div>
-      <div class="grid2">
-        <label>标题 <span class="muted">（留空自动取金句）</span><input id="cover_title" placeholder="例如：假努力正在毁掉你"></label>
-        <label>副标题 <span class="muted">（可选）</span><input id="cover_subtitle" placeholder="例如：3 个方法走出内耗"></label>
-      </div>
-    </div>
-
     <div class="card settings-panel" id="panel-publish">
-      <div class="card-title">发布辅助</div>
+      <div class="card-title">发布 <span class="hint">封面、各平台文案、话题、风险词都在这里</span></div>
       <label class="inline"><input type="checkbox" id="opt_enable_sensitive_check" checked> 检测字幕和封面中的风险词，并用 * 打码</label>
       <div class="publish-box">
         <div class="muted small" id="sensitiveFileText">词库文件加载中…</div>
@@ -274,7 +261,20 @@
       </div>
       <div class="result-box" id="sensitiveResult">运行任务后在这里显示检测结果。</div>
 
-      <label class="inline"><input type="checkbox" id="opt_enable_topic_recommend" checked> 根据视频主题推荐发布话题</label>
+      <div class="card-sub">封面 <span class="muted small">勾选哪个平台，就出该平台横竖一对封面</span></div>
+      <div class="grid2">
+        <label>标题 <span class="muted">（留空按文案技能自动生成）</span><input id="cover_title" placeholder="例如：假努力正在毁掉你"></label>
+        <label>副标题 <span class="muted">（可选）</span><input id="cover_subtitle" placeholder="例如：3 个方法走出内耗"></label>
+      </div>
+      <div class="publish-box">
+        <div class="muted small" id="skillFileText">文案技能文件加载中…</div>
+        <button type="button" class="ghost small" id="openSkillFile">打开技能文件</button>
+      </div>
+      <div class="muted small" style="margin:-6px 0 10px">封面文案和各平台标题/简介/话题都按这个技能文件生成；直接改文件，保存后下次生成即生效，不用重启。</div>
+
+      <div class="card-sub">各平台文案 <span class="muted small">剪辑前勾选平台，剪完自动生成</span></div>
+      <div class="pub-platforms" id="pubPlatforms"></div>
+      <label class="inline"><input type="checkbox" id="opt_enable_topic_recommend" checked> 根据视频内容推荐话题（作为各平台话题候选）</label>
       <label>话题数量
         <select id="topic_count">
           <option value="5">5 个</option>
@@ -282,8 +282,16 @@
           <option value="10">10 个</option>
         </select>
       </label>
-      <div class="topic-box" id="topicResult">运行任务后在这里显示推荐话题。</div>
-      <button type="button" class="ghost small" id="copyTopics">复制话题</button>
+      <div class="row-between" style="margin:8px 0">
+        <button type="button" class="ghost small" id="pubPickDir">选成片文件夹</button>
+        <button type="button" class="ghost small" id="pubGenerate">✨ 生成 / 重新生成</button>
+      </div>
+      <div class="muted small" id="pubDirText">完成一次剪辑后自动带入成片并按勾选平台生成文案；也可手动选输出文件夹。</div>
+      <div id="pubCards"></div>
+      <div class="row-between hidden" id="pubSaveRow" style="margin-top:10px">
+        <button type="button" class="ghost small" id="pubSave">💾 保存文案修改</button>
+        <span class="muted small" id="pubSaveStatus"></span>
+      </div>
     </div>
     </div>
   </section>
@@ -309,7 +317,7 @@
   </div>
 </div>
 
-<script src="app.js?v=20261220-covers2"></script>
+<script src="app.js?v=20261221-pub6"></script>
 </body>
 </html>
 
